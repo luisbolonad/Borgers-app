@@ -66,9 +66,27 @@ async function buildPass(card, customer, program) {
   const keyPem = Buffer.from(process.env.APPLE_PASS_KEY, "base64").toString("utf8");
   const wwdrPem = Buffer.from(process.env.APPLE_PASS_WWDR, "base64").toString("utf8");
 
+  console.log("[wallet-apple] cert header:", certPem.substring(0, 40));
+  console.log("[wallet-apple] key header:", keyPem.substring(0, 40));
+  console.log("[wallet-apple] wwdr header:", wwdrPem.substring(0, 40));
+
   const cert = forge.pki.certificateFromPem(certPem);
-  const key = forge.pki.privateKeyFromPem(keyPem);
+  console.log("[wallet-apple] cert parsed OK");
+
+  let key;
+  if (keyPem.includes("BEGIN RSA PRIVATE KEY")) {
+    key = forge.pki.privateKeyFromPem(keyPem);
+  } else if (keyPem.includes("BEGIN PRIVATE KEY")) {
+    // PKCS8 → extract RSA key
+    const p8 = forge.pki.privateKeyInfoFromPem(keyPem);
+    key = forge.pki.privateKeyFromAsn1(p8);
+  } else {
+    key = forge.pki.privateKeyFromPem(keyPem);
+  }
+  console.log("[wallet-apple] key parsed OK");
+
   const wwdr = forge.pki.certificateFromPem(wwdrPem);
+  console.log("[wallet-apple] wwdr parsed OK");
 
   const p7 = forge.pkcs7.createSignedData();
   p7.content = forge.util.createBuffer(manifestBuf.toString("binary"));
