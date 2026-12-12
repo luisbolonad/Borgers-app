@@ -185,6 +185,7 @@ async function handler(req, res) {
     console.error("[wallet-apple]", e.message);
     return res.status(500).json({ error: e.message });
   }
-};
+}
 
+module.exports = handler;
 module.exports.buildPass = buildPass;
