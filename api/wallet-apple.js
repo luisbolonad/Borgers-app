@@ -1,0 +1,126 @@
+const crypto = require("crypto");
+const JSZip = require("jszip");
+const forge = require("node-forge");
+
+const PASS_TYPE_ID = process.env.APPLE_PASS_TYPE_ID;
+const TEAM_ID = process.env.APPLE_TEAM_ID;
+const APP_URL = "https://borgers-app.vercel.app";
+
+function sha1(buf) {
+  return crypto.createHash("sha1").update(buf).digest("hex");
+}
+
+async function buildPass(card, customer, program) {
+  const pts = program.tipo === "puntos" ? Math.floor(card.puntos || 0) : (card.sellos || 0);
+  const maxPts = program.tipo === "puntos" ? null : (program.meta_sellos || 10);
+
+  const passJson = {
+    formatVersion: 1,
+    passTypeIdentifier: PASS_TYPE_ID,
+    serialNumber: card.id,
+    teamIdentifier: TEAM_ID,
+    organizationName: "BORGERS",
+    description: `${program.nombre} - Fidelización`,
+    backgroundColor: "rgb(30, 26, 14)",
+    foregroundColor: "rgb(255, 255, 255)",
+    labelColor: "rgb(255, 200, 0)",
+    logoText: "BORGERS",
+    storeCard: {
+      primaryFields: [
+        {
+          key: "balance",
+          label: program.tipo === "puntos" ? "Puntos" : "Sellos",
+          value: maxPts ? `${pts} / ${maxPts}` : pts
+        }
+      ],
+      auxiliaryFields: [
+        { key: "name", label: "Cliente", value: customer.nombre || "Cliente" },
+        { key: "prog", label: "Programa", value: program.nombre }
+      ]
+    },
+    barcodes: [
+      {
+        message: customer.token,
+        format: "PKBarcodeFormatQR",
+        messageEncoding: "iso-8859-1",
+        altText: customer.token
+      }
+    ]
+  };
+
+  const passJsonBuf = Buffer.from(JSON.stringify(passJson));
+
+  // Fetch logo
+  const logoRes = await fetch(`${APP_URL}/logo192.png`);
+  const logoBuf = Buffer.from(await logoRes.arrayBuffer());
+
+  const manifest = {
+    "pass.json": sha1(passJsonBuf),
+    "icon.png": sha1(logoBuf),
+    "logo.png": sha1(logoBuf)
+  };
+  const manifestBuf = Buffer.from(JSON.stringify(manifest));
+
+  // Sign with PKCS7
+  const certPem = Buffer.from(process.env.APPLE_PASS_CERT, "base64").toString("utf8");
+  const keyPem = Buffer.from(process.env.APPLE_PASS_KEY, "base64").toString("utf8");
+  const wwdrPem = Buffer.from(process.env.APPLE_PASS_WWDR, "base64").toString("utf8");
+
+  const cert = forge.pki.certificateFromPem(certPem);
+  const key = forge.pki.privateKeyFromPem(keyPem);
+  const wwdr = forge.pki.certificateFromPem(wwdrPem);
+
+  const p7 = forge.pkcs7.createSignedData();
+  p7.content = forge.util.createBuffer(manifestBuf.toString("binary"));
+  p7.addCertificate(cert);
+  p7.addCertificate(wwdr);
+  p7.addSigner({
+    key,
+    certificate: cert,
+    digestAlgorithm: forge.pki.oids.sha1,
+    authenticatedAttributes: [
+      { type: forge.pki.oids.contentType, value: forge.pki.oids.data },
+      { type: forge.pki.oids.messageDigest },
+      { type: forge.pki.oids.signingTime, value: new Date() }
+    ]
+  });
+  p7.sign({ detached: true });
+
+  const sigBuf = Buffer.from(forge.asn1.toDer(p7.toAsn1()).getBytes(), "binary");
+
+  // Build .pkpass zip
+  const zip = new JSZip();
+  zip.file("pass.json", passJsonBuf);
+  zip.file("manifest.json", manifestBuf);
+  zip.file("signature", sigBuf);
+  zip.file("icon.png", logoBuf);
+  zip.file("logo.png", logoBuf);
+
+  return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
+}
+
+module.exports = async function handler(req, res) {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "POST,OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  if (req.method === "OPTIONS") return res.status(200).end();
+
+  if (!PASS_TYPE_ID || !TEAM_ID || !process.env.APPLE_PASS_CERT) {
+    return res.status(503).json({ error: "Apple Wallet no configurado" });
+  }
+
+  const { card, customer, program } = req.body || {};
+  if (!card || !customer || !program) {
+    return res.status(400).json({ error: "Faltan datos" });
+  }
+
+  try {
+    const pkpassBuf = await buildPass(card, customer, program);
+    res.setHeader("Content-Type", "application/vnd.apple.pkpass");
+    res.setHeader("Content-Disposition", 'attachment; filename="borgers.pkpass"');
+    return res.send(pkpassBuf);
+  } catch (e) {
+    console.error("[wallet-apple]", e.message);
+    return res.status(500).json({ error: e.message });
+  }
+};

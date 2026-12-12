@@ -13,6 +13,8 @@
     "firebase": "^12.14.0",
     "firebase-admin": "^14.0.0",
     "jsqr": "^1.4.0",
+    "jszip": "^3.10.2",
+    "node-forge": "^1.4.4",
     "react": "^19.2.5",
     "react-dom": "^19.2.5"
   },
