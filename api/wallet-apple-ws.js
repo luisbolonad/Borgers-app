@@ -120,7 +120,8 @@ module.exports = async function handler(req, res) {
     const lastSeenBalance = regs[0]?.last_seen_balance ?? null;
 
     // Determine what changed since last download
-    const balanceChanged = currentBalance !== lastSeenBalance;
+    // null means first download for this device — treat as "balance unknown, not changed"
+    const balanceChanged = lastSeenBalance !== null && currentBalance !== lastSeenBalance;
     const promoIsNew = !!program.promo_message && program.promo_message !== lastSeenPromo;
 
     // Sello wins: if balance changed show sello notification and defer promo
@@ -141,18 +142,6 @@ module.exports = async function handler(req, res) {
         headers: { ...H, Prefer: "return=minimal" },
         body: JSON.stringify(patch)
       }).catch(() => {});
-
-      // If balance changed but promo is pending, trigger a second background push
-      // so the promo notification fires on the next download (balance unchanged)
-      if (balanceChanged && promoIsNew) {
-        setTimeout(() => {
-          fetch(`https://borgers-app.vercel.app/api/wallet-apple-push`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ serialNumber })
-          }).catch(() => {});
-        }, 4000);
-      }
 
       return res.send(pkpass);
     } catch (e) {

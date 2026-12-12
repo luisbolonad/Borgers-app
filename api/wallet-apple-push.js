@@ -128,6 +128,25 @@ module.exports = async function handler(req, res) {
       headers: { ...H, "Content-Type": "application/json" },
       body: JSON.stringify({ updated_at: new Date().toISOString() })
     });
+
+    // If there's a pending promo for this card, send a second push 5s later so it fires
+    // after the sello notification (balance unchanged on second download → promo shows)
+    const promoCheck = await fetch(
+      `${SUPA_URL}/rest/v1/loyalty_cards?id=eq.${serialNumber}&select=program_id`, { headers: H }
+    ).then(r => r.json());
+    if (promoCheck[0]) {
+      const [progRows, regRows] = await Promise.all([
+        fetch(`${SUPA_URL}/rest/v1/loyalty_programs?id=eq.${promoCheck[0].program_id}&select=promo_message`, { headers: H }).then(r => r.json()),
+        fetch(`${SUPA_URL}/rest/v1/wallet_registrations?serial_number=eq.${serialNumber}&select=last_seen_promo&limit=1`, { headers: H }).then(r => r.json())
+      ]);
+      const promoMsg = progRows[0]?.promo_message;
+      const lastSeen = regRows[0]?.last_seen_promo;
+      if (promoMsg && promoMsg !== lastSeen) {
+        // Wait for the sello download to complete, then push again for the promo
+        await new Promise(resolve => setTimeout(resolve, 5000));
+        await Promise.allSettled(devices.map(d => sendPush(d.push_token, cert, key, null)));
+      }
+    }
   }
 
   const pushed = results.filter(r => r.value?.status === 200).length;
