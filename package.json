@@ -16,7 +16,8 @@
     "jszip": "^3.10.2",
     "node-forge": "^1.4.4",
     "react": "^19.2.5",
-    "react-dom": "^19.2.5"
+    "react-dom": "^19.2.5",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@babel/parser": "^7.29.3",

@@ -1,6 +1,81 @@
 const crypto = require("crypto");
 const JSZip = require("jszip");
 const forge = require("node-forge");
+const sharp = require("sharp");
+
+const imgCache = new Map();
+async function fetchImageBuf(url) {
+  if (imgCache.has(url)) return imgCache.get(url);
+  const res = await fetch(url);
+  const buf = Buffer.from(await res.arrayBuffer());
+  imgCache.set(url, buf);
+  return buf;
+}
+
+async function generateStampStrip(sellos, maxSellos, imgLlenoUrl, imgVacioUrl, rewards, canjeados, bgHex = "#000000") {
+  const COLS = maxSellos <= 5 ? maxSellos : Math.ceil(maxSellos / 2);
+  const ROWS = Math.ceil(maxSellos / COLS);
+  const STAMP = 100;
+  const GAP = 14;
+  const PAD = 20;
+
+  const stripW = 750;
+  const contentW = COLS * STAMP + (COLS - 1) * GAP;
+  const startX = Math.floor((stripW - contentW) / 2);
+  const stripH = PAD * 2 + ROWS * STAMP + (ROWS - 1) * GAP;
+
+  // Build set of reward positions: { position -> reward }
+  const rewardMap = {};
+  for (const r of rewards) if (r.costo) rewardMap[r.costo] = r;
+
+  // Collect all image URLs needed
+  const urlsNeeded = new Set([imgLlenoUrl, imgVacioUrl]);
+  for (const r of rewards) {
+    if (r.img_disponible) urlsNeeded.add(r.img_disponible);
+    if (r.img_usada) urlsNeeded.add(r.img_usada);
+  }
+
+  const transparent = { r: 0, g: 0, b: 0, alpha: 0 };
+  const bufs = {};
+  await Promise.all([...urlsNeeded].map(async url => {
+    const raw = await fetchImageBuf(url);
+    bufs[url] = await sharp(raw).resize(STAMP, STAMP, { fit: "contain", background: transparent }).png().toBuffer();
+  }));
+
+  const r = parseInt(bgHex.slice(1, 3), 16) || 0;
+  const g = parseInt(bgHex.slice(3, 5), 16) || 0;
+  const b = parseInt(bgHex.slice(5, 7), 16) || 0;
+
+  const composites = [];
+  for (let i = 0; i < maxSellos; i++) {
+    const pos = i + 1;
+    const left = startX + (i % COLS) * (STAMP + GAP);
+    const top = PAD + Math.floor(i / COLS) * (STAMP + GAP);
+    const reward = rewardMap[pos];
+
+    let imgBuf;
+    if (reward) {
+      const redeemed = canjeados.includes(reward.id);
+      const reached = sellos >= pos;
+      const url = (redeemed && reward.img_usada) ? reward.img_usada
+                : (reward.img_disponible) ? reward.img_disponible
+                : imgLlenoUrl;
+      imgBuf = bufs[url] || bufs[imgLlenoUrl];
+      // Dim reward if not yet reached
+      if (!reached && !redeemed) {
+        imgBuf = await sharp(imgBuf).modulate({ brightness: 0.35 }).png().toBuffer();
+      }
+    } else {
+      imgBuf = sellos >= pos ? bufs[imgLlenoUrl] : bufs[imgVacioUrl];
+    }
+    composites.push({ input: imgBuf, left, top });
+  }
+
+  return sharp({ create: { width: stripW, height: stripH, channels: 4, background: { r, g, b, alpha: 1 } } })
+    .composite(composites)
+    .png()
+    .toBuffer();
+}
 
 const PASS_TYPE_ID = process.env.APPLE_PASS_TYPE_ID;
 const TEAM_ID = process.env.APPLE_TEAM_ID;
@@ -64,10 +139,44 @@ async function fetchLocations() {
   } catch { return []; }
 }
 
+async function fetchRewards(programId) {
+  try {
+    const r = await fetch(`${SUPA_URL}/rest/v1/loyalty_rewards?program_id=eq.${programId}&activo=eq.true&select=id,nombre,costo,img_disponible,img_usada&order=costo`, {
+      headers: { apikey: SUPA_KEY, Authorization: `Bearer ${SUPA_KEY}` }
+    });
+    return await r.json();
+  } catch { return []; }
+}
+
 async function buildPass(card, customer, program) {
+  const cfg = program.config || {};
   const pts = program.tipo === "puntos" ? Math.floor(card.puntos || 0) : (card.sellos || 0);
-  const maxPts = program.tipo === "puntos" ? null : (program.meta_sellos || 10);
-  const locations = await fetchLocations();
+  const maxPts = program.tipo === "puntos" ? null : (cfg.sellos_max || program.meta_sellos || 10);
+  const bgColor = cfg.color_card || "#000000";
+  const canjeados = Array.isArray(card.canjeados_ciclo) ? card.canjeados_ciclo : [];
+
+  const isSellos = program.tipo === "sellos" && cfg.img_sello_lleno && cfg.img_sello_vacio;
+
+  const [locations, rewards, logoBufRaw] = await Promise.all([
+    fetchLocations(),
+    isSellos ? fetchRewards(program.id) : Promise.resolve([]),
+    cfg.logo_url ? fetchImageBuf(cfg.logo_url).catch(() => null) : Promise.resolve(null)
+  ]);
+
+  const stripBuf = isSellos
+    ? await generateStampStrip(pts, maxPts, cfg.img_sello_lleno, cfg.img_sello_vacio, rewards, canjeados, bgColor).catch(() => null)
+    : null;
+
+  // Logo: resize to 320×100 @2x, transparent bg
+  const logoData = logoBufRaw
+    ? await sharp(logoBufRaw).resize(320, 100, { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer()
+    : Buffer.from(ICON_B64, "base64");
+
+  // Pending rewards: earned but not yet redeemed
+  const pendingRewards = rewards.filter(r => pts >= r.costo && !canjeados.includes(r.id));
+  const pendingText = pendingRewards.length > 0
+    ? pendingRewards.map(r => `🎁 ${r.nombre} disponible`).join("\n")
+    : null;
 
   const passJson = {
     formatVersion: 1,
@@ -76,10 +185,9 @@ async function buildPass(card, customer, program) {
     teamIdentifier: TEAM_ID,
     organizationName: "BORGERS",
     description: `${program.nombre} - Fidelización`,
-    backgroundColor: "rgb(30, 26, 14)",
+    backgroundColor: bgColor.startsWith("#") ? `rgb(${parseInt(bgColor.slice(1,3),16)},${parseInt(bgColor.slice(3,5),16)},${parseInt(bgColor.slice(5,7),16)})` : bgColor,
     foregroundColor: "rgb(255, 255, 255)",
     labelColor: "rgb(255, 200, 0)",
-    logoText: "BORGERS",
     storeCard: {
       primaryFields: [
         {
@@ -101,7 +209,12 @@ async function buildPass(card, customer, program) {
           label: "Promoción",
           value: program.promo_message || " ",
           ...(program.promo_message ? { changeMessage: "%@" } : {})
-        }
+        },
+        ...(pendingText ? [{
+          key: "premios",
+          label: "Premios disponibles",
+          value: pendingText
+        }] : [])
       ]
     },
     webServiceURL: "https://borgers-app.vercel.app/wws",
@@ -118,14 +231,15 @@ async function buildPass(card, customer, program) {
   };
 
   const passJsonBuf = Buffer.from(JSON.stringify(passJson));
-
-  const logoBuf = Buffer.from(ICON_B64, "base64");
+  const iconBuf = Buffer.from(ICON_B64, "base64");
 
   const manifest = {
     "pass.json": sha1(passJsonBuf),
-    "icon.png": sha1(logoBuf),
-    "logo.png": sha1(logoBuf)
+    "icon.png": sha1(iconBuf),
+    "logo.png": sha1(logoData),
+    "logo@2x.png": sha1(logoData)
   };
+  if (stripBuf) manifest["strip@2x.png"] = sha1(stripBuf);
   const manifestBuf = Buffer.from(JSON.stringify(manifest));
 
   // Sign with PKCS7
@@ -166,8 +280,10 @@ async function buildPass(card, customer, program) {
   zip.file("pass.json", passJsonBuf);
   zip.file("manifest.json", manifestBuf);
   zip.file("signature", sigBuf);
-  zip.file("icon.png", logoBuf);
-  zip.file("logo.png", logoBuf);
+  zip.file("icon.png", iconBuf);
+  zip.file("logo.png", logoData);
+  zip.file("logo@2x.png", logoData);
+  if (stripBuf) zip.file("strip@2x.png", stripBuf);
 
   return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
 }
