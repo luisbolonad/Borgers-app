@@ -96,39 +96,19 @@ async function buildPass(card, customer, program) {
   const manifestBuf = Buffer.from(JSON.stringify(manifest));
 
   // Sign with PKCS7
-  const certDecoded = Buffer.from(process.env.APPLE_PASS_CERT, "base64").toString("utf8");
-  const keyDecoded = Buffer.from(process.env.APPLE_PASS_KEY, "base64").toString("utf8");
-  const wwdrDecoded = WWDR_PEM;
+  const certRaw = cleanPem(Buffer.from(process.env.APPLE_PASS_CERT, "base64").toString("utf8"));
+  let keyRaw = cleanPem(Buffer.from(process.env.APPLE_PASS_KEY, "base64").toString("utf8"));
 
-  console.log("[wallet-apple] CERT first50:", certDecoded.substring(0, 50).replace(/\n/g, "\\n"));
-  console.log("[wallet-apple] KEY first50:", keyDecoded.substring(0, 50).replace(/\n/g, "\\n"));
-  console.log("[wallet-apple] WWDR first50:", wwdrDecoded.substring(0, 50).replace(/\n/g, "\\n"));
-
-  const certRaw = cleanPem(certDecoded);
-  let keyRaw = cleanPem(keyDecoded);
-  const wwdrRaw = cleanPem(wwdrDecoded);
-
-  console.log("[wallet-apple] CERT clean first50:", certRaw.substring(0, 50).replace(/\n/g, "\\n"));
-  console.log("[wallet-apple] KEY clean first50:", keyRaw.substring(0, 50).replace(/\n/g, "\\n"));
-  console.log("[wallet-apple] WWDR clean first50:", wwdrRaw.substring(0, 50).replace(/\n/g, "\\n"));
-
-  // If PKCS8 (BEGIN PRIVATE KEY), convert to PKCS1 (RSA PRIVATE KEY) for node-forge
+  // If PKCS8 (BEGIN PRIVATE KEY), convert to PKCS1 for node-forge
   if (keyRaw.includes("BEGIN PRIVATE KEY")) {
     const nodeKey = crypto.createPrivateKey(keyRaw);
     keyRaw = nodeKey.export({ type: "pkcs1", format: "pem" });
-    console.log("[wallet-apple] converted PKCS8 → PKCS1");
   }
 
   const certBlocks = certRaw.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) || [];
-  console.log("[wallet-apple] certBlocks count:", certBlocks.length);
-
-  let cert, key, wwdr;
-  try { cert = forge.pki.certificateFromPem(certBlocks[0]); console.log("[wallet-apple] cert OK"); }
-  catch(e) { throw new Error("CERT parse failed: " + e.message); }
-  try { key = forge.pki.privateKeyFromPem(keyRaw); console.log("[wallet-apple] key OK"); }
-  catch(e) { throw new Error("KEY parse failed: " + e.message); }
-  try { wwdr = forge.pki.certificateFromPem(wwdrRaw); console.log("[wallet-apple] wwdr OK"); }
-  catch(e) { throw new Error("WWDR parse failed: " + e.message); }
+  const cert = forge.pki.certificateFromPem(certBlocks[0]);
+  const key = forge.pki.privateKeyFromPem(keyRaw);
+  const wwdr = forge.pki.certificateFromPem(WWDR_PEM);
 
   const p7 = forge.pkcs7.createSignedData();
   p7.content = forge.util.createBuffer(manifestBuf.toString("binary"));
