@@ -81,6 +81,26 @@ async function buildPass(card, customer, program) {
         messageEncoding: "iso-8859-1",
         altText: customer.token
       }
+    ],
+    locations: [
+      {
+        latitude: -2.148108,
+        longitude: -79.865178,
+        relevantText: "¡Estás cerca de BORGERS Entreríos! Muestra tu tarjeta.",
+        maxDistance: 150
+      },
+      {
+        latitude: -2.166334,
+        longitude: -79.914289,
+        relevantText: "¡Estás cerca de BORGERS Urdesa! Muestra tu tarjeta.",
+        maxDistance: 150
+      },
+      {
+        latitude: -2.181177,
+        longitude: -79.944596,
+        relevantText: "¡Estás cerca de BORGERS Cuenca! Muestra tu tarjeta.",
+        maxDistance: 300
+      }
     ]
   };
 
