@@ -6700,6 +6700,7 @@ function FidelizacionScanner({userActivo,sucs}){
       setResult(p=>({...p,card:{...p.card,sellos:nuevos}}));
       setMsg({t:"ok",s:nuevos>=max?"🎉 ¡Tarjeta completa! El cliente puede canjear su recompensa.":"✅ Sello aplicado. "+nuevos+"/"+max});
       fetch("/api/wallet-google",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"update-pass",cardId:card.id,balance:nuevos,label:"Sellos"})}).catch(()=>{});
+      fetch("/api/wallet-apple-push",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({serialNumber:card.id})}).catch(()=>{});
     }catch(e){setMsg({t:"err",s:e.message});}
     setLoading(false);
   }
@@ -6716,6 +6717,7 @@ function FidelizacionScanner({userActivo,sucs}){
       setResult(p=>({...p,card:{...p.card,puntos:nuevos}}));
       setMsg({t:"ok",s:"✅ +"+pts+" puntos. Total: "+nuevos+" pts"});setMonto("");
       fetch("/api/wallet-google",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"update-pass",cardId:card.id,balance:Math.floor(nuevos),label:"Puntos"})}).catch(()=>{});
+      fetch("/api/wallet-apple-push",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({serialNumber:card.id})}).catch(()=>{});
     }catch(e){setMsg({t:"err",s:e.message});}
     setLoading(false);
   }
@@ -6744,6 +6746,7 @@ function FidelizacionScanner({userActivo,sucs}){
         setResult(p=>({...p,card:{...p.card,puntos:nuevosPuntos}}));
         setMsg({t:"ok",s:"🎁 ¡Canjeado! "+reward.nombre+" · "+montoUsar+" pts descontados · Saldo: "+nuevosPuntos+" pts"});
       }
+      fetch("/api/wallet-apple-push",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({serialNumber:card.id})}).catch(()=>{});
     }catch(e){setMsg({t:"err",s:e.message});}
     setLoading(false);
   }
