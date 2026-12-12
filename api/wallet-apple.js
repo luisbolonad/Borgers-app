@@ -85,12 +85,23 @@ async function buildPass(card, customer, program) {
         {
           key: "balance",
           label: program.tipo === "puntos" ? "Puntos" : "Sellos",
-          value: maxPts ? `${pts} / ${maxPts}` : pts
+          value: maxPts ? `${pts} / ${maxPts}` : String(pts),
+          changeMessage: program.tipo === "puntos"
+            ? "¡Acumulaste %@ puntos en BORGERS! 🔥"
+            : "¡Nuevo sello! Tienes %@ 🔥"
         }
       ],
       auxiliaryFields: [
         { key: "name", label: "Cliente", value: customer.nombre || "Cliente" },
         { key: "prog", label: "Programa", value: program.nombre }
+      ],
+      backFields: [
+        ...(program.promo_message ? [{
+          key: "promo",
+          label: "Promoción",
+          value: program.promo_message,
+          changeMessage: "%@"
+        }] : [])
       ]
     },
     webServiceURL: "https://borgers-app.vercel.app/wws",

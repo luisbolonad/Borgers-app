@@ -78,6 +78,15 @@ module.exports = async function handler(req, res) {
 
   const { serialNumber, message } = req.body || {};
 
+  // For marketing pushes: update promo_message on programs so the pass regenerates with the new text
+  if (message && !serialNumber) {
+    await fetch(`${SUPA_URL}/rest/v1/loyalty_programs`, {
+      method: "PATCH",
+      headers: { ...H, "Content-Type": "application/json", Prefer: "return=minimal" },
+      body: JSON.stringify({ promo_message: message })
+    });
+  }
+
   // Get registrations — either for one card or all
   const regsQs = serialNumber
     ? `?serial_number=eq.${serialNumber}&select=device_library_id,serial_number`
