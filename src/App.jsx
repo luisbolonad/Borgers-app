@@ -4977,14 +4977,16 @@ const[geoEdit,setGeoEdit]=useState({});
 const[saving,setSaving]=useState(null);
 const[pushStatus,setPushStatus]=useState(null);
 const[pushLoading,setPushLoading]=useState(false);
+const[pushMsg,setPushMsg]=useState("");
 async function enviarPushMasivo(){
+  if(!pushMsg.trim()){setPushStatus("Escribe un mensaje primero.");return;}
   setPushLoading(true);setPushStatus(null);
   try{
-    const r=await fetch("/api/wallet-apple-push",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({})});
+    const r=await fetch("/api/wallet-apple-push",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({message:pushMsg.trim()})});
     const d=await r.json();
     if(d.error)setPushStatus("Error: "+d.error);
     else if(d.pushed===0)setPushStatus(d.message||"Sin dispositivos registrados en Wallet.");
-    else setPushStatus(`✓ Push enviado a ${d.pushed} de ${d.total} dispositivos.`);
+    else{setPushStatus(`✓ Enviado a ${d.pushed} de ${d.total} dispositivos.`);setPushMsg("");}
   }catch(e){setPushStatus("Error de red.");}
   setPushLoading(false);
 }
@@ -5013,12 +5015,14 @@ return <div>
 <div style={{fontFamily:"'Bebas Neue'",fontSize:24,letterSpacing:2,marginBottom:8}}>GEO · SUCURSALES</div>
 <p style={{color:MUT,fontSize:13,marginBottom:16}}>Configura las coordenadas GPS de cada sucursal para el control de asistencia. El radio es la distancia máxima permitida para hacer Clock-In.</p>
 <div style={{marginBottom:20,padding:"12px 16px",background:CRD,borderRadius:10,display:"flex",alignItems:"center",gap:12,flexWrap:"wrap"}}>
-  <div style={{flex:1,minWidth:200}}>
-    <div style={{fontWeight:600,fontSize:13,marginBottom:2}}>Apple Wallet — Push Masivo</div>
-    <div style={{fontSize:12,color:MUT}}>Actualiza las tarjetas de todos los clientes que tienen Apple Wallet.</div>
+  <div style={{width:"100%"}}>
+    <div style={{fontWeight:600,fontSize:13,marginBottom:6}}>Apple Wallet — Notificación Masiva</div>
+    <div style={{display:"flex",gap:8,alignItems:"flex-start"}}>
+      <input value={pushMsg} onChange={e=>setPushMsg(e.target.value)} maxLength={120} placeholder='Ej: "¡Promo de hoy: 2x1 en Borgers! 🔥"' style={{flex:1,fontSize:12,padding:"6px 10px",borderRadius:6,border:"1px solid "+BRD,background:BG,color:"#fff"}}/>
+      <Btn s="sm" onClick={enviarPushMasivo} xtra={{opacity:pushLoading?0.5:1,whiteSpace:"nowrap"}}>{pushLoading?"Enviando...":"Enviar a todos"}</Btn>
+    </div>
+    {pushStatus&&<div style={{fontSize:12,color:pushStatus.startsWith("✓")?ACC:"#f87171",marginTop:6}}>{pushStatus}</div>}
   </div>
-  <Btn s="sm" onClick={enviarPushMasivo} xtra={{opacity:pushLoading?0.5:1,minWidth:140}}>{pushLoading?"Enviando...":"Enviar push a todos"}</Btn>
-  {pushStatus&&<div style={{width:"100%",fontSize:12,color:pushStatus.startsWith("✓")?ACC:"#f87171",marginTop:4}}>{pushStatus}</div>}
 </div>
 {sucsData.length===0&&<Card xtra={{textAlign:"center",padding:32,color:MUT}}>No hay sucursales configuradas.</Card>}
 <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(340px,1fr))",gap:16}}>

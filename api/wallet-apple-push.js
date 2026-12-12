@@ -24,7 +24,13 @@ function getCredentials() {
   return { cert, key };
 }
 
-async function sendPush(pushToken, cert, key) {
+async function sendPush(pushToken, cert, key, message) {
+  const payload = message
+    ? JSON.stringify({ aps: { alert: { title: "BORGERS", body: message }, sound: "default" } })
+    : "{}";
+  const pushType = message ? "alert" : "background";
+  const priority = message ? "10" : "5";
+
   return new Promise((resolve) => {
     let done = false;
     const finish = (r) => { if (!done) { done = true; resolve(r); } };
@@ -38,10 +44,10 @@ async function sendPush(pushToken, cert, key) {
         ":method": "POST",
         ":path": `/3/device/${pushToken}`,
         "apns-topic": process.env.APPLE_PASS_TYPE_ID,
-        "apns-push-type": "background",
-        "apns-priority": "5",
+        "apns-push-type": pushType,
+        "apns-priority": priority,
         "content-type": "application/json",
-        "content-length": "2"
+        "content-length": Buffer.byteLength(payload)
       });
 
       let status = 0;
@@ -51,7 +57,7 @@ async function sendPush(pushToken, cert, key) {
       req.on("data", (d) => { body += d; });
       req.on("end", () => { client.close(); finish({ status, body }); });
       req.on("error", (e) => { client.destroy(); finish({ error: e.message }); });
-      req.write("{}");
+      req.write(payload);
       req.end();
     } catch (e) {
       finish({ error: e.message });
@@ -70,7 +76,7 @@ module.exports = async function handler(req, res) {
     return res.status(503).json({ error: "APNs no configurado" });
   }
 
-  const { serialNumber } = req.body || {};
+  const { serialNumber, message } = req.body || {};
 
   // Get registrations — either for one card or all
   const regsQs = serialNumber
@@ -88,7 +94,7 @@ module.exports = async function handler(req, res) {
   if (!devices.length) return res.json({ pushed: 0 });
 
   let { cert, key } = getCredentials();
-  const results = await Promise.allSettled(devices.map(d => sendPush(d.push_token, cert, key)));
+  const results = await Promise.allSettled(devices.map(d => sendPush(d.push_token, cert, key, message)));
 
   // Remove invalid tokens (410 = device unregistered)
   const invalid = results
