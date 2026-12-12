@@ -64,7 +64,7 @@ async function fetchLocations() {
   } catch { return []; }
 }
 
-async function buildPass(card, customer, program) {
+async function buildPass(card, customer, program, { showPromoNotification = true } = {}) {
   const pts = program.tipo === "puntos" ? Math.floor(card.puntos || 0) : (card.sellos || 0);
   const maxPts = program.tipo === "puntos" ? null : (program.meta_sellos || 10);
   const locations = await fetchLocations();
@@ -100,7 +100,7 @@ async function buildPass(card, customer, program) {
           key: "promo",
           label: "Promoción",
           value: program.promo_message || " ",
-          changeMessage: "%@"
+          ...(showPromoNotification && program.promo_message ? { changeMessage: "%@" } : {})
         }
       ]
     },
