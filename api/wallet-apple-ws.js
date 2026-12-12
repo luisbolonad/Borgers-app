@@ -1,5 +1,7 @@
 // Apple Wallet Web Service — handles device registration and pass updates
-const walletApple = require("../wallet-apple");
+// Reached via vercel.json rewrite: /wws/* → /api/wallet-apple-ws
+// req.url retains the original path so we can parse it
+const walletApple = require("./wallet-apple");
 const buildPass = walletApple.buildPass;
 
 const SUPA_URL = "https://paqgselmbbtndgmbtbym.supabase.co";
@@ -29,7 +31,9 @@ function authToken(req) {
 }
 
 module.exports = async function handler(req, res) {
-  const parts = Array.isArray(req.query.path) ? req.query.path : [req.query.path];
+  // Parse path from original URL: /wws/v1/devices/... → ['v1','devices',...]
+  const urlPath = req.url.split("?")[0].replace(/^\/wws\//, "").replace(/^\/api\/wallet-apple-ws\/?/, "");
+  const parts = urlPath.split("/").filter(Boolean);
   // parts: ['v1', resource, ...]
 
   const resource = parts[1];

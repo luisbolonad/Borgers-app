@@ -1,5 +1,6 @@
 {
   "rewrites": [
+    {"source": "/wws/(.*)", "destination": "/api/wallet-apple-ws"},
     {"source": "/((?!api/).*)", "destination": "/index.html"}
   ]
 }
