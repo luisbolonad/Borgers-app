@@ -189,7 +189,7 @@ async function buildPass(card, customer, program) {
     foregroundColor: "rgb(255, 255, 255)",
     labelColor: "rgb(255, 200, 0)",
     storeCard: {
-      primaryFields: [
+      headerFields: [
         {
           key: "balance",
           label: program.tipo === "puntos" ? "Puntos" : "Sellos",
@@ -199,6 +199,7 @@ async function buildPass(card, customer, program) {
             : "¡Nuevo sello! Tienes %@ 🔥"
         }
       ],
+      primaryFields: [],
       auxiliaryFields: [
         { key: "name", label: "Cliente", value: customer.nombre || "Cliente" },
         { key: "prog", label: "Programa", value: program.nombre }
