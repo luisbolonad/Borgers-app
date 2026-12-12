@@ -103,31 +103,17 @@ module.exports = async function handler(req, res) {
     const card = cards[0];
     if (!card || card.id !== token) return res.status(401).end();
 
-    const [customers, programs, regs] = await Promise.all([
+    const [customers, programs] = await Promise.all([
       supaGet("loyalty_customers", `?id=eq.${card.customer_id}&select=*`),
-      supaGet("loyalty_programs", `?id=eq.${card.program_id}&select=*`),
-      supaGet("wallet_registrations", `?serial_number=eq.${serialNumber}&select=last_seen_promo&limit=1`)
+      supaGet("loyalty_programs", `?id=eq.${card.program_id}&select=*`)
     ]);
 
     if (!customers[0] || !programs[0]) return res.status(404).end();
 
-    const program = programs[0];
-    const lastSeenPromo = regs[0]?.last_seen_promo ?? null;
-    const showPromoNotification = !!program.promo_message && program.promo_message !== lastSeenPromo;
-
     try {
-      const pkpass = await buildPass(card, customers[0], program, { showPromoNotification });
+      const pkpass = await buildPass(card, customers[0], programs[0]);
       res.setHeader("Content-Type", "application/vnd.apple.pkpass");
       res.setHeader("Last-Modified", new Date().toUTCString());
-
-      // Update last_seen_promo when promo notification is shown so it doesn't repeat
-      if (showPromoNotification) {
-        fetch(`${SUPA_URL}/rest/v1/wallet_registrations?serial_number=eq.${serialNumber}`, {
-          method: "PATCH",
-          headers: { ...H, Prefer: "return=minimal" },
-          body: JSON.stringify({ last_seen_promo: program.promo_message })
-        }).catch(() => {});
-      }
 
       return res.send(pkpass);
     } catch (e) {
