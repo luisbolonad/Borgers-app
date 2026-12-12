@@ -106,42 +106,28 @@ module.exports = async function handler(req, res) {
     const [customers, programs, regs] = await Promise.all([
       supaGet("loyalty_customers", `?id=eq.${card.customer_id}&select=*`),
       supaGet("loyalty_programs", `?id=eq.${card.program_id}&select=*`),
-      supaGet("wallet_registrations", `?serial_number=eq.${serialNumber}&select=last_seen_promo,last_seen_balance&limit=1`)
+      supaGet("wallet_registrations", `?serial_number=eq.${serialNumber}&select=last_seen_promo&limit=1`)
     ]);
 
     if (!customers[0] || !programs[0]) return res.status(404).end();
 
     const program = programs[0];
-    const pts = program.tipo === "puntos" ? Math.floor(card.puntos || 0) : (card.sellos || 0);
-    const maxPts = program.tipo === "puntos" ? null : (program.meta_sellos || 10);
-    const currentBalance = maxPts ? `${pts} / ${maxPts}` : String(pts);
-
     const lastSeenPromo = regs[0]?.last_seen_promo ?? null;
-    const lastSeenBalance = regs[0]?.last_seen_balance ?? null;
-
-    // Determine what changed since last download
-    // null means first download for this device — treat as "balance unknown, not changed"
-    const balanceChanged = lastSeenBalance !== null && currentBalance !== lastSeenBalance;
-    const promoIsNew = !!program.promo_message && program.promo_message !== lastSeenPromo;
-
-    // Sello wins: if balance changed show sello notification and defer promo
-    // If only promo changed (mass push download) show promo notification
-    const showBalanceNotification = balanceChanged;
-    const showPromoNotification = promoIsNew && !balanceChanged;
+    const showPromoNotification = !!program.promo_message && program.promo_message !== lastSeenPromo;
 
     try {
-      const pkpass = await buildPass(card, customers[0], program, { showPromoNotification, showBalanceNotification });
+      const pkpass = await buildPass(card, customers[0], program, { showPromoNotification });
       res.setHeader("Content-Type", "application/vnd.apple.pkpass");
       res.setHeader("Last-Modified", new Date().toUTCString());
 
-      // Update tracking — always save current balance; save promo only when shown
-      const patch = { last_seen_balance: currentBalance };
-      if (showPromoNotification) patch.last_seen_promo = program.promo_message;
-      fetch(`${SUPA_URL}/rest/v1/wallet_registrations?serial_number=eq.${serialNumber}`, {
-        method: "PATCH",
-        headers: { ...H, Prefer: "return=minimal" },
-        body: JSON.stringify(patch)
-      }).catch(() => {});
+      // Update last_seen_promo when promo notification is shown so it doesn't repeat
+      if (showPromoNotification) {
+        fetch(`${SUPA_URL}/rest/v1/wallet_registrations?serial_number=eq.${serialNumber}`, {
+          method: "PATCH",
+          headers: { ...H, Prefer: "return=minimal" },
+          body: JSON.stringify({ last_seen_promo: program.promo_message })
+        }).catch(() => {});
+      }
 
       return res.send(pkpass);
     } catch (e) {
