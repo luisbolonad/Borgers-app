@@ -12,6 +12,12 @@ function sha1(buf) {
   return crypto.createHash("sha1").update(buf).digest("hex");
 }
 
+// Strip OpenSSL "Bag Attributes" headers, keep only PEM blocks
+function cleanPem(raw) {
+  const blocks = raw.match(/-----BEGIN[\s\S]+?-----END[^\n]+-----/g);
+  return blocks ? blocks.join("\n") : raw;
+}
+
 async function buildPass(card, customer, program) {
   const pts = program.tipo === "puntos" ? Math.floor(card.puntos || 0) : (card.sellos || 0);
   const maxPts = program.tipo === "puntos" ? null : (program.meta_sellos || 10);
@@ -62,31 +68,24 @@ async function buildPass(card, customer, program) {
   const manifestBuf = Buffer.from(JSON.stringify(manifest));
 
   // Sign with PKCS7
-  const certPem = Buffer.from(process.env.APPLE_PASS_CERT, "base64").toString("utf8");
-  const keyPem = Buffer.from(process.env.APPLE_PASS_KEY, "base64").toString("utf8");
-  const wwdrPem = Buffer.from(process.env.APPLE_PASS_WWDR, "base64").toString("utf8");
+  const certRaw = cleanPem(Buffer.from(process.env.APPLE_PASS_CERT, "base64").toString("utf8"));
+  let keyRaw = cleanPem(Buffer.from(process.env.APPLE_PASS_KEY, "base64").toString("utf8"));
+  const wwdrRaw = cleanPem(Buffer.from(process.env.APPLE_PASS_WWDR, "base64").toString("utf8"));
 
-  console.log("[wallet-apple] cert header:", certPem.substring(0, 40));
-  console.log("[wallet-apple] key header:", keyPem.substring(0, 40));
-  console.log("[wallet-apple] wwdr header:", wwdrPem.substring(0, 40));
-
-  const cert = forge.pki.certificateFromPem(certPem);
-  console.log("[wallet-apple] cert parsed OK");
-
-  let key;
-  if (keyPem.includes("BEGIN RSA PRIVATE KEY")) {
-    key = forge.pki.privateKeyFromPem(keyPem);
-  } else if (keyPem.includes("BEGIN PRIVATE KEY")) {
-    // PKCS8 → extract RSA key
-    const p8 = forge.pki.privateKeyInfoFromPem(keyPem);
-    key = forge.pki.privateKeyFromAsn1(p8);
-  } else {
-    key = forge.pki.privateKeyFromPem(keyPem);
+  // If PKCS8 (BEGIN PRIVATE KEY), convert to PKCS1 (RSA PRIVATE KEY) for node-forge
+  if (keyRaw.includes("BEGIN PRIVATE KEY")) {
+    const nodeKey = crypto.createPrivateKey(keyRaw);
+    keyRaw = nodeKey.export({ type: "pkcs1", format: "pem" });
+    console.log("[wallet-apple] converted PKCS8 → PKCS1");
   }
-  console.log("[wallet-apple] key parsed OK");
 
-  const wwdr = forge.pki.certificateFromPem(wwdrPem);
-  console.log("[wallet-apple] wwdr parsed OK");
+  // certRaw may have multiple CERTIFICATE blocks (chain); use the first one
+  const certBlocks = certRaw.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) || [];
+  console.log("[wallet-apple] cert blocks:", certBlocks.length, "| key type:", keyRaw.substring(11, 35));
+
+  const cert = forge.pki.certificateFromPem(certBlocks[0]);
+  const key = forge.pki.privateKeyFromPem(keyRaw);
+  const wwdr = forge.pki.certificateFromPem(wwdrRaw);
 
   const p7 = forge.pkcs7.createSignedData();
   p7.content = forge.util.createBuffer(manifestBuf.toString("binary"));
