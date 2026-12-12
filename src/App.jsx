@@ -5012,7 +5012,7 @@ async function usarMiUbicacion(suc){
 return <div>
 <div style={{fontFamily:"'Bebas Neue'",fontSize:24,letterSpacing:2,marginBottom:8}}>GEO · SUCURSALES</div>
 <p style={{color:MUT,fontSize:13,marginBottom:16}}>Configura las coordenadas GPS de cada sucursal para el control de asistencia. El radio es la distancia máxima permitida para hacer Clock-In.</p>
-<div style={{marginBottom:20,padding:"12px 16px",background:BG2,borderRadius:10,display:"flex",alignItems:"center",gap:12,flexWrap:"wrap"}}>
+<div style={{marginBottom:20,padding:"12px 16px",background:CRD,borderRadius:10,display:"flex",alignItems:"center",gap:12,flexWrap:"wrap"}}>
   <div style={{flex:1,minWidth:200}}>
     <div style={{fontWeight:600,fontSize:13,marginBottom:2}}>Apple Wallet — Push Masivo</div>
     <div style={{fontSize:12,color:MUT}}>Actualiza las tarjetas de todos los clientes que tienen Apple Wallet.</div>
