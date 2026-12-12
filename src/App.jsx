@@ -7301,6 +7301,7 @@ function CustomerRegister({programId}){
   const [err,setErr]=useState("");
   const [loading,setLoading]=useState(false);
   const [progErr,setProgErr]=useState("");
+  const [awMsg,setAwMsg]=useState("");
 
   useEffect(()=>{
     supaGet("loyalty_programs","?id=eq."+programId+"&activo=eq.true")
@@ -7352,11 +7353,12 @@ function CustomerRegister({programId}){
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M12 22C6.477 22 2 17.523 2 12S6.477 2 12 2s10 4.477 10 10-4.477 10-10 10z" fill="#4285F4"/><path d="M12 22C6.477 22 2 17.523 2 12S6.477 2 12 2" fill="#34A853"/><path d="M12 2C17.523 2 22 6.477 22 12" fill="#FBBC05"/><path d="M22 12c0 5.523-4.477 10-10 10" fill="#EA4335"/><circle cx="12" cy="12" r="5" fill="white"/><path d="M14.5 10h-5v1.5h3.5L11.5 14H14.5v-1.5H11l1.5-2.5z" fill="#4285F4"/></svg>
         Agregar a Google Wallet
       </a>}
-      {/iPad|iPhone|iPod/.test(navigator.userAgent)&&!window.MSStream&&<a href={APP_URL+"/c/"+done.token+"?apple=1"} onClick={async(e)=>{e.preventDefault();try{const r=await fetch("/api/wallet-apple",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({card:done.card,customer:done.customer,program:done.prog})});if(!r.ok)return;const blob=await r.blob();const u=URL.createObjectURL(blob);const a=document.createElement("a");a.href=u;a.download="borgers.pkpass";a.click();setTimeout(()=>URL.revokeObjectURL(u),5000);}catch(err){console.warn(err);}}} style={{display:"flex",alignItems:"center",justifyContent:"center",gap:10,padding:"13px 0",borderRadius:12,background:"#000",color:"#fff",textDecoration:"none",fontSize:14,fontWeight:600,marginBottom:10}}>
+      {/iPad|iPhone|iPod/.test(navigator.userAgent)&&!window.MSStream&&<button onClick={async()=>{setAwMsg("Generando...");try{const r=await fetch("/api/wallet-apple",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({card:done.card,customer:done.customer,program:done.prog})});if(!r.ok){const e=await r.json().catch(()=>({}));setAwMsg("Error: "+(e.error||r.status));return;}const blob=await r.blob();const u=URL.createObjectURL(blob);const a=document.createElement("a");a.href=u;a.download="borgers.pkpass";a.click();setTimeout(()=>URL.revokeObjectURL(u),5000);setAwMsg("");}catch(e2){setAwMsg("Error: "+e2.message);}}} style={{display:"flex",alignItems:"center",justifyContent:"center",gap:10,padding:"13px 0",borderRadius:12,background:"#000",color:"#fff",border:"none",width:"100%",cursor:"pointer",fontSize:14,fontWeight:600,marginBottom:awMsg?4:10}}>
         <svg width="20" height="20" viewBox="0 0 24 24" fill="white"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.8-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M13 3.5c.73-.83 1.94-1.46 2.94-1.5.13 1.17-.34 2.35-1.04 3.19-.69.85-1.83 1.51-2.95 1.42-.15-1.15.41-2.35 1.05-3.11z"/></svg>
         Agregar a Apple Wallet
-      </a>}
-      <a href={APP_URL+"/c/"+done.token} style={{display:"block",padding:"12px 0",background:ACC,color:"#000",borderRadius:8,fontSize:14,fontWeight:700,textDecoration:"none"}}>Ver mi tarjeta</a>
+      </button>}
+      {awMsg&&<div style={{fontSize:11,color:awMsg.startsWith("Error")?"#ff6b6b":MUT,marginBottom:10,textAlign:"center"}}>{awMsg}</div>}
+      <button onClick={()=>window.location.href="/c/"+done.token} style={{display:"block",padding:"12px 0",background:ACC,color:"#000",borderRadius:8,fontSize:14,fontWeight:700,border:"none",width:"100%",cursor:"pointer"}}>Ver mi tarjeta</button>
     </Card>
   </div>;
 

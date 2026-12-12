@@ -4,7 +4,9 @@ const forge = require("node-forge");
 
 const PASS_TYPE_ID = process.env.APPLE_PASS_TYPE_ID;
 const TEAM_ID = process.env.APPLE_TEAM_ID;
-const APP_URL = "https://borgers-app.vercel.app";
+
+// 100x100 amber PNG (#F5A623 - BORGERS brand color) embedded as base64
+const ICON_B64 = "iVBORw0KGgoAAAANSUhEUgAAAGQAAABkCAIAAAD/gAIDAAAAtUlEQVR4nO3QQQkAIADAQLvY3Yb+reBHhnCwAOPGXlOXjfzgo2DBgpUHCxasPFiwYOXBggUrDxYsWHmwYMHKgwULVh4sWLDyYMGClQcLFqw8WLBg5cGCBSsPFixYebBgwcqDBQtWHixYsPJgwYKVBwsWrDxYsGDlwYIFKw8WLFh5sGDByoMFC1YeLFiw8mDBgpUHCxasPFiwYOXBggUrDxYsWHmwYMHKgwULVh4sWLDyYMF60wGvshHdcNTlQAAAAABJRU5ErkJggg==";
 
 function sha1(buf) {
   return crypto.createHash("sha1").update(buf).digest("hex");
@@ -50,9 +52,7 @@ async function buildPass(card, customer, program) {
 
   const passJsonBuf = Buffer.from(JSON.stringify(passJson));
 
-  // Fetch logo
-  const logoRes = await fetch(`${APP_URL}/logo192.png`);
-  const logoBuf = Buffer.from(await logoRes.arrayBuffer());
+  const logoBuf = Buffer.from(ICON_B64, "base64");
 
   const manifest = {
     "pass.json": sha1(passJsonBuf),
