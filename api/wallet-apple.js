@@ -64,7 +64,7 @@ async function fetchLocations() {
   } catch { return []; }
 }
 
-async function buildPass(card, customer, program, { showPromoNotification = true } = {}) {
+async function buildPass(card, customer, program, { showPromoNotification = false, showBalanceNotification = true } = {}) {
   const pts = program.tipo === "puntos" ? Math.floor(card.puntos || 0) : (card.sellos || 0);
   const maxPts = program.tipo === "puntos" ? null : (program.meta_sellos || 10);
   const locations = await fetchLocations();
@@ -86,9 +86,11 @@ async function buildPass(card, customer, program, { showPromoNotification = true
           key: "balance",
           label: program.tipo === "puntos" ? "Puntos" : "Sellos",
           value: maxPts ? `${pts} / ${maxPts}` : String(pts),
-          changeMessage: program.tipo === "puntos"
-            ? "¡Acumulaste %@ puntos en BORGERS! 🔥"
-            : "¡Nuevo sello! Tienes %@ 🔥"
+          ...(showBalanceNotification ? {
+            changeMessage: program.tipo === "puntos"
+              ? "¡Acumulaste %@ puntos en BORGERS! 🔥"
+              : "¡Nuevo sello! Tienes %@ 🔥"
+          } : {})
         }
       ],
       auxiliaryFields: [
