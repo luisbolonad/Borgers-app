@@ -4981,10 +4981,11 @@ async function guardarGeo(suc){
   const lat=parseFloat(e.lat??suc.lat??"")||null;
   const lng=parseFloat(e.lng??suc.lng??"")||null;
   const radio=parseInt(e.radio??suc.radio_metros??200)||200;
+  const wallet_message=e.wallet_message??suc.wallet_message??`¡Estás cerca de ${suc.nombre}! Muestra tu tarjeta.`;
   if(!lat||!lng){alert("Ingresa latitud y longitud válidas.");return;}
   setSaving(suc.nombre);
-  await supaPatch("sucursales","?id=eq."+suc.id,{lat,lng,radio_metros:radio}).catch(console.error);
-  setSucsData(p=>p.map(s=>s.nombre===suc.nombre?{...s,lat,lng,radio_metros:radio}:s));
+  await supaPatch("sucursales","?id=eq."+suc.id,{lat,lng,radio_metros:radio,wallet_message}).catch(console.error);
+  setSucsData(p=>p.map(s=>s.nombre===suc.nombre?{...s,lat,lng,radio_metros:radio,wallet_message}:s));
   setSaving(null);
   setGeoEdit(p=>({...p,[suc.nombre]:{}}));
 }
@@ -5015,6 +5016,7 @@ return <div>
       <LI label="Latitud"><input type="number" step="any" value={latVal} onChange={e=>setGeoEdit(p=>({...p,[suc.nombre]:{...(p[suc.nombre]||{}),lat:e.target.value}}))} placeholder="-0.180653" style={{width:"100%"}}/></LI>
       <LI label="Longitud"><input type="number" step="any" value={lngVal} onChange={e=>setGeoEdit(p=>({...p,[suc.nombre]:{...(p[suc.nombre]||{}),lng:e.target.value}}))} placeholder="-78.467834" style={{width:"100%"}}/></LI>
       <LI label="Radio (metros)"><input type="number" min={50} max={1000} value={radioVal} onChange={e=>setGeoEdit(p=>({...p,[suc.nombre]:{...(p[suc.nombre]||{}),radio:e.target.value}}))} style={{width:"100%"}}/></LI>
+      <LI label="Mensaje Apple Wallet"><input type="text" maxLength={80} value={e.wallet_message??suc.wallet_message??`¡Estás cerca de ${suc.nombre}! Muestra tu tarjeta.`} onChange={ev=>setGeoEdit(p=>({...p,[suc.nombre]:{...(p[suc.nombre]||{}),wallet_message:ev.target.value}}))} placeholder="¡Estás cerca! Muestra tu tarjeta." style={{width:"100%",fontSize:12}}/></LI>
     </div>
     <div style={{display:"flex",gap:8}}>
       <Btn s="sm" v="ghost" onClick={()=>usarMiUbicacion(suc)} xtra={{flex:1}}>📍 Usar mi ubicación</Btn>

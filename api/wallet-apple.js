@@ -4,6 +4,8 @@ const forge = require("node-forge");
 
 const PASS_TYPE_ID = process.env.APPLE_PASS_TYPE_ID;
 const TEAM_ID = process.env.APPLE_TEAM_ID;
+const SUPA_URL = "https://paqgselmbbtndgmbtbym.supabase.co";
+const SUPA_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBhcWdzZWxtYmJ0bmRnbWJ0YnltIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzU0MjMxODEsImV4cCI6MjA5MDk5OTE4MX0.l_T4xe-Q85kIWblq9OM3mudQftyaD3tzONFZ35q34Zs";
 
 // Apple WWDR G4 — public cert, embedded to avoid env var issues
 const WWDR_PEM = `-----BEGIN CERTIFICATE-----
@@ -46,9 +48,26 @@ function cleanPem(raw) {
   return blocks ? blocks.join("\n") : raw;
 }
 
+async function fetchLocations() {
+  try {
+    const r = await fetch(`${SUPA_URL}/rest/v1/sucursales?select=lat,lng,radio_metros,wallet_message,nombre&order=nombre`, {
+      headers: { apikey: SUPA_KEY, Authorization: `Bearer ${SUPA_KEY}` }
+    });
+    const sucs = await r.json();
+    if (!Array.isArray(sucs)) return [];
+    return sucs.filter(s => s.lat && s.lng).map(s => ({
+      latitude: parseFloat(s.lat),
+      longitude: parseFloat(s.lng),
+      maxDistance: s.radio_metros || 200,
+      relevantText: s.wallet_message || `¡Estás cerca de BORGERS ${s.nombre}! Muestra tu tarjeta.`
+    }));
+  } catch { return []; }
+}
+
 async function buildPass(card, customer, program) {
   const pts = program.tipo === "puntos" ? Math.floor(card.puntos || 0) : (card.sellos || 0);
   const maxPts = program.tipo === "puntos" ? null : (program.meta_sellos || 10);
+  const locations = await fetchLocations();
 
   const passJson = {
     formatVersion: 1,
@@ -82,26 +101,7 @@ async function buildPass(card, customer, program) {
         altText: customer.token
       }
     ],
-    locations: [
-      {
-        latitude: -2.148108,
-        longitude: -79.865178,
-        relevantText: "¡Estás cerca de BORGERS Entreríos! Muestra tu tarjeta.",
-        maxDistance: 150
-      },
-      {
-        latitude: -2.166334,
-        longitude: -79.914289,
-        relevantText: "¡Estás cerca de BORGERS Urdesa! Muestra tu tarjeta.",
-        maxDistance: 150
-      },
-      {
-        latitude: -2.181177,
-        longitude: -79.944596,
-        relevantText: "¡Estás cerca de BORGERS Cuenca! Muestra tu tarjeta.",
-        maxDistance: 300
-      }
-    ]
+    locations: locations
   };
 
   const passJsonBuf = Buffer.from(JSON.stringify(passJson));
