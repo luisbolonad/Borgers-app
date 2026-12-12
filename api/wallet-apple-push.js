@@ -79,13 +79,17 @@ module.exports = async function handler(req, res) {
   const { serialNumber, message } = req.body || {};
 
   // For marketing pushes: update promo_message on programs so the pass regenerates with the new text
+  // Then send a BACKGROUND push — Wallet downloads the updated pass and shows the changeMessage notification
   if (message && !serialNumber) {
-    await fetch(`${SUPA_URL}/rest/v1/loyalty_programs`, {
+    await fetch(`${SUPA_URL}/rest/v1/loyalty_programs?id=not.is.null`, {
       method: "PATCH",
       headers: { ...H, "Content-Type": "application/json", Prefer: "return=minimal" },
       body: JSON.stringify({ promo_message: message })
     });
   }
+
+  // For mass push: send background push so Wallet downloads the updated pass and uses changeMessage
+  const pushMessage = serialNumber ? null : null; // always background — notification text comes from changeMessage in pass
 
   // Get registrations — either for one card or all
   const regsQs = serialNumber
@@ -103,7 +107,8 @@ module.exports = async function handler(req, res) {
   if (!devices.length) return res.json({ pushed: 0 });
 
   let { cert, key } = getCredentials();
-  const results = await Promise.allSettled(devices.map(d => sendPush(d.push_token, cert, key, message)));
+  // Always send background push — notification text comes from changeMessage in the updated pass fields
+  const results = await Promise.allSettled(devices.map(d => sendPush(d.push_token, cert, key, null)));
 
   // Remove invalid tokens (410 = device unregistered)
   const invalid = results
