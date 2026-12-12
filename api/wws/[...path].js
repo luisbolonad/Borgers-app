@@ -1,0 +1,121 @@
+// Apple Wallet Web Service — handles device registration and pass updates
+const walletApple = require("../wallet-apple");
+const buildPass = walletApple.buildPass;
+
+const SUPA_URL = "https://paqgselmbbtndgmbtbym.supabase.co";
+const SUPA_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBhcWdzZWxtYmJ0bmRnbWJ0YnltIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzU0MjMxODEsImV4cCI6MjA5MDk5OTE4MX0.l_T4xe-Q85kIWblq9OM3mudQftyaD3tzONFZ35q34Zs";
+
+const H = { apikey: SUPA_KEY, Authorization: `Bearer ${SUPA_KEY}`, "Content-Type": "application/json" };
+
+async function supaGet(table, qs) {
+  const r = await fetch(`${SUPA_URL}/rest/v1/${table}${qs}`, { headers: H });
+  return r.json();
+}
+
+async function supaUpsert(table, data) {
+  await fetch(`${SUPA_URL}/rest/v1/${table}`, {
+    method: "POST",
+    headers: { ...H, Prefer: "resolution=merge-duplicates" },
+    body: JSON.stringify(data)
+  });
+}
+
+async function supaDelete(table, qs) {
+  await fetch(`${SUPA_URL}/rest/v1/${table}${qs}`, { method: "DELETE", headers: H });
+}
+
+function authToken(req) {
+  return (req.headers.authorization || "").replace("ApplePass ", "").trim();
+}
+
+module.exports = async function handler(req, res) {
+  const parts = Array.isArray(req.query.path) ? req.query.path : [req.query.path];
+  // parts: ['v1', resource, ...]
+
+  const resource = parts[1];
+
+  // POST /v1/log
+  if (resource === "log") return res.status(200).end();
+
+  if (resource === "devices") {
+    const deviceId = parts[2];
+    const serialNumber = parts[5]; // present for register/unregister, absent for list
+    const passTypeId = parts[4];
+    const token = authToken(req);
+
+    // POST — register device
+    if (req.method === "POST" && serialNumber) {
+      const { pushToken } = req.body || {};
+      if (!pushToken) return res.status(400).end();
+
+      // Validate card exists
+      const cards = await supaGet("loyalty_cards", `?id=eq.${serialNumber}&select=id`);
+      if (!cards[0]) return res.status(401).end();
+
+      await supaUpsert("wallet_devices", { device_library_id: deviceId, push_token: pushToken });
+      await supaUpsert("wallet_registrations", {
+        device_library_id: deviceId,
+        serial_number: serialNumber,
+        authentication_token: token,
+        updated_at: new Date().toISOString()
+      });
+      return res.status(201).end();
+    }
+
+    // DELETE — unregister device
+    if (req.method === "DELETE" && serialNumber) {
+      await supaDelete("wallet_registrations",
+        `?device_library_id=eq.${deviceId}&serial_number=eq.${serialNumber}`);
+      const remaining = await supaGet("wallet_registrations", `?device_library_id=eq.${deviceId}&select=id`);
+      if (!remaining.length) await supaDelete("wallet_devices", `?device_library_id=eq.${deviceId}`);
+      return res.status(200).end();
+    }
+
+    // GET — list updated passes for device
+    if (req.method === "GET" && passTypeId && !serialNumber) {
+      const since = req.query.passesUpdatedSince;
+      let qs = `?device_library_id=eq.${deviceId}&select=serial_number,updated_at`;
+      if (since) {
+        const sinceDate = new Date(parseInt(since, 10) * 1000).toISOString();
+        qs += `&updated_at=gt.${sinceDate}`;
+      }
+      const regs = await supaGet("wallet_registrations", qs);
+      if (!regs.length) return res.status(204).end();
+      return res.json({
+        serialNumbers: regs.map(r => r.serial_number),
+        lastUpdated: String(Math.floor(Date.now() / 1000))
+      });
+    }
+  }
+
+  // GET /v1/passes/{passTypeId}/{serialNumber}
+  if (resource === "passes" && req.method === "GET") {
+    const serialNumber = parts[3];
+    const token = authToken(req);
+
+    if (!serialNumber || !token) return res.status(401).end();
+
+    const cards = await supaGet("loyalty_cards", `?id=eq.${serialNumber}&select=*`);
+    const card = cards[0];
+    if (!card || card.id !== token) return res.status(401).end();
+
+    const [customers, programs] = await Promise.all([
+      supaGet("loyalty_customers", `?id=eq.${card.customer_id}&select=*`),
+      supaGet("loyalty_programs", `?id=eq.${card.program_id}&select=*`)
+    ]);
+
+    if (!customers[0] || !programs[0]) return res.status(404).end();
+
+    try {
+      const pkpass = await buildPass(card, customers[0], programs[0]);
+      res.setHeader("Content-Type", "application/vnd.apple.pkpass");
+      res.setHeader("Last-Modified", new Date().toUTCString());
+      return res.send(pkpass);
+    } catch (e) {
+      console.error("[wws/passes]", e.message);
+      return res.status(500).end();
+    }
+  }
+
+  res.status(404).end();
+};

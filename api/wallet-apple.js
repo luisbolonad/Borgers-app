@@ -93,6 +93,8 @@ async function buildPass(card, customer, program) {
         { key: "prog", label: "Programa", value: program.nombre }
       ]
     },
+    webServiceURL: "https://borgers-app.vercel.app/api/wws",
+    authenticationToken: card.id,
     barcodes: [
       {
         message: customer.token,
@@ -158,6 +160,8 @@ async function buildPass(card, customer, program) {
 
   return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
 }
+
+module.exports.buildPass = buildPass;
 
 module.exports = async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");

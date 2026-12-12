@@ -4975,6 +4975,19 @@ return <div>
 function GeoSucsConfig({sucsData,setSucsData}){
 const[geoEdit,setGeoEdit]=useState({});
 const[saving,setSaving]=useState(null);
+const[pushStatus,setPushStatus]=useState(null);
+const[pushLoading,setPushLoading]=useState(false);
+async function enviarPushMasivo(){
+  setPushLoading(true);setPushStatus(null);
+  try{
+    const r=await fetch("/api/wallet-apple-push",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({})});
+    const d=await r.json();
+    if(d.error)setPushStatus("Error: "+d.error);
+    else if(d.pushed===0)setPushStatus(d.message||"Sin dispositivos registrados en Wallet.");
+    else setPushStatus(`✓ Push enviado a ${d.pushed} de ${d.total} dispositivos.`);
+  }catch(e){setPushStatus("Error de red.");}
+  setPushLoading(false);
+}
 function setField(nombre,field,val){setGeoEdit(p=>({...p,[nombre]:{...(p[nombre]||{}),field,val:val,[field]:val}}));}
 async function guardarGeo(suc){
   const e=geoEdit[suc.nombre]||{};
@@ -4998,7 +5011,15 @@ async function usarMiUbicacion(suc){
 }
 return <div>
 <div style={{fontFamily:"'Bebas Neue'",fontSize:24,letterSpacing:2,marginBottom:8}}>GEO · SUCURSALES</div>
-<p style={{color:MUT,fontSize:13,marginBottom:20}}>Configura las coordenadas GPS de cada sucursal para el control de asistencia. El radio es la distancia máxima permitida para hacer Clock-In.</p>
+<p style={{color:MUT,fontSize:13,marginBottom:16}}>Configura las coordenadas GPS de cada sucursal para el control de asistencia. El radio es la distancia máxima permitida para hacer Clock-In.</p>
+<div style={{marginBottom:20,padding:"12px 16px",background:BG2,borderRadius:10,display:"flex",alignItems:"center",gap:12,flexWrap:"wrap"}}>
+  <div style={{flex:1,minWidth:200}}>
+    <div style={{fontWeight:600,fontSize:13,marginBottom:2}}>Apple Wallet — Push Masivo</div>
+    <div style={{fontSize:12,color:MUT}}>Actualiza las tarjetas de todos los clientes que tienen Apple Wallet.</div>
+  </div>
+  <Btn s="sm" onClick={enviarPushMasivo} xtra={{opacity:pushLoading?0.5:1,minWidth:140}}>{pushLoading?"Enviando...":"Enviar push a todos"}</Btn>
+  {pushStatus&&<div style={{width:"100%",fontSize:12,color:pushStatus.startsWith("✓")?ACC:"#f87171",marginTop:4}}>{pushStatus}</div>}
+</div>
 {sucsData.length===0&&<Card xtra={{textAlign:"center",padding:32,color:MUT}}>No hay sucursales configuradas.</Card>}
 <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(340px,1fr))",gap:16}}>
 {sucsData.map(suc=>{
