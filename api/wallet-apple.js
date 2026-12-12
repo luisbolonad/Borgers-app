@@ -96,12 +96,12 @@ async function buildPass(card, customer, program) {
         { key: "prog", label: "Programa", value: program.nombre }
       ],
       backFields: [
-        ...(program.promo_message ? [{
+        {
           key: "promo",
           label: "Promoción",
-          value: program.promo_message,
+          value: program.promo_message || " ",
           changeMessage: "%@"
-        }] : [])
+        }
       ]
     },
     webServiceURL: "https://borgers-app.vercel.app/wws",
