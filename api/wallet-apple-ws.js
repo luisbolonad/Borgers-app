@@ -32,6 +32,7 @@ function authToken(req) {
 }
 
 module.exports = async function handler(req, res) {
+  console.log("[wws]", req.method, req.url);
   // Parse path from original URL: /wws/v1/devices/... → ['v1','devices',...]
   const urlPath = req.url.split("?")[0].replace(/^\/wws\//, "").replace(/^\/api\/wallet-apple-ws\/?/, "");
   const parts = urlPath.split("/").filter(Boolean);
