@@ -6985,17 +6985,30 @@ function FidelizacionClientes(){
 
     {msg&&msgBar(msg)}
 
-    <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(160px,1fr))",gap:10,marginBottom:20}}>
-      {[
+    {(()=>{
+      // Total consumido: sum puntos transactions converted to $ via puntos_por_peso
+      const totalGastado=clienteTxns.filter(t=>t.tipo==="puntos").reduce((sum,t)=>{
+        const card=clienteCards.find(c=>c.id===t.card_id);
+        const prog=progs.find(p=>p.id===card?.program_id);
+        const ppp=prog?.config?.puntos_por_peso||1;
+        return sum+(t.valor/ppp);
+      },0);
+      const totalCanjes=clienteTxns.filter(t=>t.tipo==="canje").length;
+      const stats=[
+        ["Total consumido",totalGastado>0?"$"+totalGastado.toFixed(2):"—"],
+        ["Premios canjeados",totalCanjes],
         ["Registro",fmt(selCliente.created_at)],
         ["Nacimiento",selCliente.fecha_nacimiento?fmt(selCliente.fecha_nacimiento):"—"],
         ["Tarjetas activas",clienteCards.length],
         ["Transacciones",clienteTxns.length]
-      ].map(([k,v])=><Card key={k} xtra={{padding:"10px 14px"}}>
-        <div style={{fontSize:10,color:MUT,marginBottom:3}}>{k.toUpperCase()}</div>
-        <div style={{fontSize:14,fontWeight:600}}>{v}</div>
-      </Card>)}
-    </div>
+      ];
+      return<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(160px,1fr))",gap:10,marginBottom:20}}>
+        {stats.map(([k,v])=><Card key={k} xtra={{padding:"10px 14px"}}>
+          <div style={{fontSize:10,color:MUT,marginBottom:3}}>{k.toUpperCase()}</div>
+          <div style={{fontSize:14,fontWeight:600,color:k==="Total consumido"?GRN:k==="Premios canjeados"?ACC:"inherit"}}>{v}</div>
+        </Card>)}
+      </div>;
+    })()}
 
     {loadingDetail&&<div style={{color:MUT,fontSize:13,padding:20,textAlign:"center"}}>Cargando...</div>}
 
