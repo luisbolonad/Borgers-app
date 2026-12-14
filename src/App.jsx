@@ -7316,13 +7316,22 @@ function GiftCardActivate({code}){
   const [design,setDesign]=useState({});
   const [loading,setLoading]=useState(true);
   const [err,setErr]=useState("");
+  const [gwUrl,setGwUrl]=useState(null);
+  const [awMsg,setAwMsg]=useState("");
+  const isIOS=/iPad|iPhone|iPod/.test(navigator.userAgent)&&!window.MSStream;
 
   useEffect(()=>{
     Promise.all([
       supaGet("gift_cards","?code=eq."+code.toUpperCase()),
       supaGet("global_config","?key=eq.giftcard_design")
     ]).then(([[c],[d]])=>{
-      if(!c)setErr("Gift card no encontrada.");else setCard(c);
+      if(!c){setErr("Gift card no encontrada.");}
+      else{
+        setCard(c);
+        // Pre-fetch Google Wallet URL
+        fetch("/api/wallet-giftcard",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"google",gc:c})})
+          .then(r=>r.json()).then(d=>{if(d.url)setGwUrl(d.url);}).catch(()=>{});
+      }
       if(d)setDesign(d.value||{});
     }).catch(e=>setErr(e.message)).finally(()=>setLoading(false));
   },[code]);
@@ -7356,6 +7365,17 @@ function GiftCardActivate({code}){
           <div style={{padding:"10px 0",borderRadius:8,background:card.status==="active"?GRN+"18":RED+"18",color:card.status==="active"?GRN:RED,fontSize:14,fontWeight:600}}>
             {card.status==="active"?"✅ Gift Card Activa":card.status==="used"?"Gift Card Usada":"Gift Card Cancelada"}
           </div>
+          {card.status==="active"&&<div style={{marginTop:16,display:"flex",flexDirection:"column",gap:8}}>
+            {gwUrl&&<a href={gwUrl} target="_blank" rel="noreferrer" style={{display:"flex",alignItems:"center",justifyContent:"center",gap:10,padding:"13px 0",borderRadius:12,background:"#000",color:"#fff",textDecoration:"none",fontSize:14,fontWeight:600,border:"1px solid #333"}}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" fill="#4285F4"/><path d="M12 7v5l3 3" stroke="#fff" strokeWidth="2" strokeLinecap="round"/></svg>
+              Agregar a Google Wallet
+            </a>}
+            {isIOS&&<button onClick={async()=>{setAwMsg("Generando...");try{const r=await fetch("/api/wallet-giftcard",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"apple",gc:card})});if(!r.ok){const e=await r.json().catch(()=>({}));setAwMsg("Error: "+(e.error||r.status));return;}const blob=await r.blob();const u=URL.createObjectURL(blob);const a=document.createElement("a");a.href=u;a.download="borgers-giftcard.pkpass";a.click();setTimeout(()=>URL.revokeObjectURL(u),5000);setAwMsg("");}catch(e){setAwMsg("Error: "+e.message);}}} style={{display:"flex",alignItems:"center",justifyContent:"center",gap:10,padding:"13px 0",borderRadius:12,background:"#000",color:"#fff",border:"none",width:"100%",cursor:"pointer",fontSize:14,fontWeight:600}}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="white"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.8-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M13 3.5c.73-.83 1.94-1.46 2.94-1.5.13 1.17-.34 2.35-1.04 3.19-.69.85-1.83 1.51-2.95 1.42-.15-1.15.41-2.35 1.05-3.11z"/></svg>
+              Agregar a Apple Wallet
+            </button>}
+            {awMsg&&<div style={{fontSize:11,color:awMsg.startsWith("Error")?"#ff6b6b":MUT,textAlign:"center"}}>{awMsg}</div>}
+          </div>}
         </>}
       </Card>
     </div>
