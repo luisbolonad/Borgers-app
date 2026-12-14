@@ -37,13 +37,15 @@ async function sendPushesToDevice(pushToken, cert, key, payloads) {
       const results = new Array(payloads.length).fill(null);
       let pending = payloads.length;
 
+      const expiration = String(Math.floor(Date.now() / 1000) + 86400); // store 24h, retry on reconnect
       payloads.forEach(({ payload, pushType, priority }, i) => {
         const req = client.request({
           ":method": "POST",
           ":path": `/3/device/${pushToken}`,
-          "apns-topic": process.env.APPLE_PASS_TYPE_ID,
+          "apns-topic": process.env.APPLE_PASS_TYPE_ID || "pass.com.borgers.loyalty",
           "apns-push-type": pushType,
           "apns-priority": priority,
+          "apns-expiration": expiration,
           "content-type": "application/json",
           "content-length": Buffer.byteLength(payload)
         });
@@ -124,7 +126,8 @@ module.exports = async function handler(req, res) {
   const { cert, key } = getCredentials();
 
   // Build payloads: always background (triggers Wallet update) + optional alert notification
-  const bgPayload = { payload: "{}", pushType: "background", priority: "10" };
+  // content-available:1 is required in modern iOS to properly wake Wallet in background
+  const bgPayload = { payload: JSON.stringify({ aps: { "content-available": 1 } }), pushType: "background", priority: "5" };
   const alertPayload = notificationMessage ? {
     payload: JSON.stringify({ aps: { alert: { title: "BORGERS", body: notificationMessage }, sound: "default" } }),
     pushType: "alert",
