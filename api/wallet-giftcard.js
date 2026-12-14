@@ -117,7 +117,7 @@ async function buildAppleGiftCardPass(gc) {
     authenticationToken: gc.id,
     generic: {
       primaryFields: [
-        { key: "balance", label: "Saldo disponible", value: `$${balance}` }
+        { key: "balance", label: "Saldo disponible", value: `$${balance}`, changeMessage: "Tu saldo BORGERS es ahora %@" }
       ],
       secondaryFields: [
         { key: "original", label: "Valor original", value: `$${original}` },
