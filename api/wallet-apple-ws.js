@@ -3,6 +3,7 @@
 // req.url retains the original path so we can parse it
 const walletApple = require("./wallet-apple");
 const buildPass = walletApple.buildPass;
+const buildGiftCardPass = require("./wallet-giftcard").buildAppleGiftCardPass;
 
 const SUPA_URL = "https://paqgselmbbtndgmbtbym.supabase.co";
 const SUPA_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBhcWdzZWxtYmJ0bmRnbWJ0YnltIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzU0MjMxODEsImV4cCI6MjA5MDk5OTE4MX0.l_T4xe-Q85kIWblq9OM3mudQftyaD3tzONFZ35q34Zs";
@@ -52,9 +53,16 @@ module.exports = async function handler(req, res) {
       const { pushToken } = req.body || {};
       if (!pushToken) return res.status(400).end();
 
-      // Validate card exists
-      const cards = await supaGet("loyalty_cards", `?id=eq.${serialNumber}&select=id`);
-      if (!cards[0]) return res.status(401).end();
+      // Validate card or gift card exists
+      const isGc = serialNumber.startsWith("gc-");
+      if (isGc) {
+        const gcId = serialNumber.slice(3);
+        const gcs = await supaGet("gift_cards", `?id=eq.${gcId}&select=id`);
+        if (!gcs[0]) return res.status(401).end();
+      } else {
+        const cards = await supaGet("loyalty_cards", `?id=eq.${serialNumber}&select=id`);
+        if (!cards[0]) return res.status(401).end();
+      }
 
       await supaUpsert("wallet_devices", { device_library_id: deviceId, push_token: pushToken });
       await supaUpsert("wallet_registrations", {
@@ -99,6 +107,24 @@ module.exports = async function handler(req, res) {
 
     if (!serialNumber || !token) return res.status(401).end();
 
+    // Gift card pass
+    if (serialNumber.startsWith("gc-")) {
+      const gcId = serialNumber.slice(3);
+      const gcs = await supaGet("gift_cards", `?id=eq.${gcId}&select=*`);
+      const gc = gcs[0];
+      if (!gc || gc.id !== token) return res.status(401).end();
+      try {
+        const pkpass = await buildGiftCardPass(gc);
+        res.setHeader("Content-Type", "application/vnd.apple.pkpass");
+        res.setHeader("Last-Modified", new Date().toUTCString());
+        return res.send(pkpass);
+      } catch (e) {
+        console.error("[wws/gc-passes]", e.message);
+        return res.status(500).end();
+      }
+    }
+
+    // Loyalty card pass
     const cards = await supaGet("loyalty_cards", `?id=eq.${serialNumber}&select=*`);
     const card = cards[0];
     if (!card || card.id !== token) return res.status(401).end();
@@ -114,7 +140,6 @@ module.exports = async function handler(req, res) {
       const pkpass = await buildPass(card, customers[0], programs[0]);
       res.setHeader("Content-Type", "application/vnd.apple.pkpass");
       res.setHeader("Last-Modified", new Date().toUTCString());
-
       return res.send(pkpass);
     } catch (e) {
       console.error("[wws/passes]", e.message);

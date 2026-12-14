@@ -113,6 +113,8 @@ async function buildAppleGiftCardPass(gc) {
     backgroundColor: "rgb(0, 0, 0)",
     foregroundColor: "rgb(255, 255, 255)",
     labelColor: "rgb(255, 200, 0)",
+    webServiceURL: "https://borgers-app.vercel.app/wws/",
+    authenticationToken: gc.id,
     generic: {
       primaryFields: [
         { key: "balance", label: "Saldo disponible", value: `$${balance}` }
@@ -180,6 +182,8 @@ async function buildAppleGiftCardPass(gc) {
   zip.file("logo.png", iconBuf);
   return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
 }
+
+module.exports.buildAppleGiftCardPass = buildAppleGiftCardPass;
 
 module.exports = async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");

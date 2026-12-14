@@ -6776,6 +6776,7 @@ function FidelizacionScanner({userActivo,sucs}){
       await supaPost("gift_card_transactions",{gift_card_id:gcData.id,tipo:"uso",monto:uso,descripcion:"Pago en sucursal",staff_id:userActivo?.id||null});
       setGcData(p=>({...p,balance:nuevoSaldo,status:nuevoStatus}));
       setMsg({t:"ok",s:"✅ Cobrado $"+uso.toFixed(2)+". Saldo restante: $"+nuevoSaldo.toFixed(2)});setGcMonto("");
+      fetch("/api/wallet-apple-push",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({serialNumber:"gc-"+gcData.id})}).catch(()=>{});
     }catch(e){setMsg({t:"err",s:e.message});}
     setLoading(false);
   }
