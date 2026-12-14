@@ -86,7 +86,20 @@ module.exports = async function handler(req, res) {
     // GET — list updated passes for device
     if (req.method === "GET" && passTypeId && !serialNumber) {
       const since = req.query.passesUpdatedSince;
-      let qs = `?device_library_id=eq.${deviceId}&select=serial_number,updated_at`;
+
+      // Find all device_library_ids with same push token (handles Wallet re-registration)
+      const deviceInfo = await supaGet("wallet_devices", `?device_library_id=eq.${deviceId}&select=push_token`);
+      const pushToken = deviceInfo[0]?.push_token;
+      let deviceIds = [deviceId];
+      if (pushToken) {
+        const sameToken = await supaGet("wallet_devices", `?push_token=eq.${pushToken}&select=device_library_id`);
+        deviceIds = sameToken.map(d => d.device_library_id);
+      }
+      const inClause = deviceIds.length === 1
+        ? `eq.${deviceIds[0]}`
+        : `in.(${deviceIds.join(",")})`;
+
+      let qs = `?device_library_id=${inClause}&select=serial_number,updated_at`;
       if (since) {
         const sinceDate = new Date(parseInt(since, 10) * 1000).toISOString();
         qs += `&updated_at=gt.${sinceDate}`;
