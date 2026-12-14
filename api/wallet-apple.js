@@ -55,14 +55,15 @@ async function generateStampStrip(sellos, maxSellos, imgLlenoUrl, imgVacioUrl, r
 
     let imgBuf;
     if (reward) {
-      const redeemed = canjeados.includes(reward.id);
       const reached = sellos >= pos;
-      const url = (redeemed && reward.img_usada) ? reward.img_usada
-                : (reward.img_disponible) ? reward.img_disponible
-                : imgLlenoUrl;
-      imgBuf = bufs[url] || bufs[imgLlenoUrl];
-      // Dim reward if not yet reached
-      if (!reached && !redeemed) {
+      if (reached) {
+        // Earned: show img_usada (alcanzada)
+        const url = reward.img_usada || reward.img_disponible || imgLlenoUrl;
+        imgBuf = bufs[url] || bufs[imgLlenoUrl];
+      } else {
+        // Not yet earned: show img_disponible dimmed
+        const url = reward.img_disponible || imgVacioUrl;
+        imgBuf = bufs[url] || bufs[imgVacioUrl];
         imgBuf = await sharp(imgBuf).modulate({ brightness: 0.35 }).png().toBuffer();
       }
     } else {
@@ -202,7 +203,13 @@ async function buildPass(card, customer, program) {
       primaryFields: [],
       auxiliaryFields: [
         { key: "name", label: "Cliente", value: customer.nombre || "Cliente" },
-        { key: "prog", label: "Programa", value: program.nombre }
+        {
+          key: "premios_disp",
+          label: "Premios disponibles",
+          value: pendingRewards.length === 0 ? "0 PREMIOS"
+               : pendingRewards.length === 1 ? "1 PREMIO"
+               : `${pendingRewards.length} PREMIOS`
+        }
       ],
       backFields: [
         {
