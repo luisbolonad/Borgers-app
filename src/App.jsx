@@ -6950,7 +6950,7 @@ function FidelizacionClientes(){
     try{
       const[cards,txns]=await Promise.all([
         supaGet("loyalty_cards","?customer_id=eq."+c.id),
-        supaGet("loyalty_transactions","?customer_id=eq."+c.id+"&order=created_at.desc&limit=40")
+        supaGet("loyalty_transactions","?customer_id=eq."+c.id+"&order=created_at.desc&limit=500")
       ]);
       setClienteCards(cards);setClienteTxns(txns);
     }catch(e){}
@@ -6986,16 +6986,20 @@ function FidelizacionClientes(){
     {msg&&msgBar(msg)}
 
     {(()=>{
-      // Total consumido: sum puntos transactions converted to $ via puntos_por_peso
-      const totalGastado=clienteTxns.filter(t=>t.tipo==="puntos").reduce((sum,t)=>{
+      // Total consumido: parse $ from descripcion for puntos, count visits for sellos
+      const totalGastadoPuntos=clienteTxns.filter(t=>t.tipo==="puntos").reduce((sum,t)=>{
+        const m=t.descripcion?.match(/\$(\d+\.?\d*)/);
+        if(m)return sum+parseFloat(m[1]);
         const card=clienteCards.find(c=>c.id===t.card_id);
         const prog=progs.find(p=>p.id===card?.program_id);
-        const ppp=prog?.config?.puntos_por_peso||1;
+        const ppp=Number(prog?.config?.puntos_por_peso)||0.2;
         return sum+(t.valor/ppp);
       },0);
+      const totalSellos=clienteTxns.filter(t=>t.tipo==="sello").length;
       const totalCanjes=clienteTxns.filter(t=>t.tipo==="canje").length;
+      const consumoLabel=totalGastadoPuntos>0?"$"+totalGastadoPuntos.toFixed(2):totalSellos>0?totalSellos+" visitas":"—";
       const stats=[
-        ["Total consumido",totalGastado>0?"$"+totalGastado.toFixed(2):"—"],
+        ["Total consumido",consumoLabel],
         ["Premios canjeados",totalCanjes],
         ["Registro",fmt(selCliente.created_at)],
         ["Nacimiento",selCliente.fecha_nacimiento?fmt(selCliente.fecha_nacimiento):"—"],
