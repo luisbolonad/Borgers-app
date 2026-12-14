@@ -183,9 +183,7 @@ async function buildAppleGiftCardPass(gc) {
   return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
 }
 
-module.exports.buildAppleGiftCardPass = buildAppleGiftCardPass;
-
-module.exports = async function handler(req, res) {
+async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "POST,OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
@@ -241,4 +239,7 @@ module.exports = async function handler(req, res) {
     console.error("[wallet-giftcard]", e.message);
     return res.status(500).json({ error: e.message });
   }
-};
+}
+
+handler.buildAppleGiftCardPass = buildAppleGiftCardPass;
+module.exports = handler;
