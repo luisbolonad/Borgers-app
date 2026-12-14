@@ -115,7 +115,7 @@ async function buildAppleGiftCardPass(gc) {
     labelColor: "rgb(255, 200, 0)",
     webServiceURL: "https://borgers-app.vercel.app/wws/",
     authenticationToken: gc.id,
-    generic: {
+    storeCard: {
       primaryFields: [
         { key: "balance", label: "Saldo disponible", value: `$${balance}`, changeMessage: "Tu saldo BORGERS es ahora %@" }
       ],
