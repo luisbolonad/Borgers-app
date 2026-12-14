@@ -6776,7 +6776,7 @@ function FidelizacionScanner({userActivo,sucs}){
       await supaPost("gift_card_transactions",{gift_card_id:gcData.id,tipo:"uso",monto:uso,descripcion:"Pago en sucursal",staff_id:userActivo?.id||null});
       setGcData(p=>({...p,balance:nuevoSaldo,status:nuevoStatus}));
       setMsg({t:"ok",s:"✅ Cobrado $"+uso.toFixed(2)+". Saldo restante: $"+nuevoSaldo.toFixed(2)});setGcMonto("");
-      fetch("/api/wallet-apple-push",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({serialNumber:"gc-"+gcData.id,notificationMessage:`BORGERS: Consumo $${uso.toFixed(2)}. Saldo disponible: $${nuevoSaldo.toFixed(2)}`})}).catch(()=>{});
+      fetch("/api/wallet-apple-push",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({serialNumber:"gc-"+gcData.id,notificationMessage:`BORGERS: Consumo $${uso.toFixed(2)}. Saldo disponible: $${nuevoSaldo.toFixed(2)}`})}).then(r=>r.json()).then(d=>console.log("[push result]",JSON.stringify(d))).catch(e=>console.log("[push error]",e.message));
     }catch(e){setMsg({t:"err",s:e.message});}
     setLoading(false);
   }

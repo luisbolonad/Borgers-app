@@ -15,7 +15,6 @@ function getCredentials() {
   const certRaw = cleanPem(Buffer.from(process.env.APPLE_PASS_CERT, "base64").toString("utf8"));
   const certBlocks = certRaw.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) || [];
   const cert = certBlocks[0];
-
   let key = cleanPem(Buffer.from(process.env.APPLE_PASS_KEY, "base64").toString("utf8"));
   if (key.includes("BEGIN PRIVATE KEY")) {
     const nodeKey = crypto.createPrivateKey(key);
@@ -24,43 +23,48 @@ function getCredentials() {
   return { cert, key };
 }
 
-async function sendPush(pushToken, cert, key, message) {
-  const payload = message
-    ? JSON.stringify({ aps: { alert: { title: "BORGERS", body: message }, sound: "default" } })
-    : "{}";
-  const pushType = message ? "alert" : "background";
-  const priority = message ? "10" : "5";
-
+// Send multiple pushes to ONE device on a single HTTP/2 connection
+async function sendPushesToDevice(pushToken, cert, key, payloads) {
   return new Promise((resolve) => {
     let done = false;
     const finish = (r) => { if (!done) { done = true; resolve(r); } };
-    setTimeout(() => finish({ error: "timeout" }), 12000);
+    setTimeout(() => finish(payloads.map(() => ({ error: "timeout" }))), 9000);
 
     try {
       const client = http2.connect("https://api.push.apple.com", { cert, key });
-      client.on("error", (e) => { client.destroy(); finish({ error: e.message }); });
+      client.on("error", (e) => { client.destroy(); finish(payloads.map(() => ({ error: e.message }))); });
 
-      const req = client.request({
-        ":method": "POST",
-        ":path": `/3/device/${pushToken}`,
-        "apns-topic": process.env.APPLE_PASS_TYPE_ID,
-        "apns-push-type": pushType,
-        "apns-priority": priority,
-        "content-type": "application/json",
-        "content-length": Buffer.byteLength(payload)
+      const results = new Array(payloads.length).fill(null);
+      let pending = payloads.length;
+
+      payloads.forEach(({ payload, pushType, priority }, i) => {
+        const req = client.request({
+          ":method": "POST",
+          ":path": `/3/device/${pushToken}`,
+          "apns-topic": process.env.APPLE_PASS_TYPE_ID,
+          "apns-push-type": pushType,
+          "apns-priority": priority,
+          "content-type": "application/json",
+          "content-length": Buffer.byteLength(payload)
+        });
+
+        let status = 0, body = "";
+        req.on("response", (h) => { status = h[":status"]; });
+        req.setEncoding("utf8");
+        req.on("data", (d) => { body += d; });
+        req.on("end", () => {
+          results[i] = { status, body };
+          if (--pending === 0) { client.close(); finish(results); }
+        });
+        req.on("error", (e) => {
+          results[i] = { error: e.message };
+          if (--pending === 0) { client.close(); finish(results); }
+        });
+        req.write(payload);
+        req.end();
       });
-
-      let status = 0;
-      let body = "";
-      req.on("response", (h) => { status = h[":status"]; });
-      req.setEncoding("utf8");
-      req.on("data", (d) => { body += d; });
-      req.on("end", () => { client.close(); finish({ status, body }); });
-      req.on("error", (e) => { client.destroy(); finish({ error: e.message }); });
-      req.write(payload);
-      req.end();
     } catch (e) {
-      finish({ error: e.message });
+      finish(payloads.map(() => ({ error: e.message })));
     }
   });
 }
@@ -76,10 +80,11 @@ module.exports = async function handler(req, res) {
     return res.status(503).json({ error: "APNs no configurado" });
   }
 
-  const { serialNumber, message } = req.body || {};
+  const { serialNumber, message, notificationMessage } = req.body || {};
 
-  // For marketing pushes: update promo_message on programs so the pass regenerates with the new text
-  // Then send a BACKGROUND push — Wallet downloads the updated pass and shows the changeMessage notification
+  console.log("[push] serialNumber:", serialNumber, "hasNotif:", !!notificationMessage);
+
+  // Marketing push: update promo_message on all programs
   if (message && !serialNumber) {
     await fetch(`${SUPA_URL}/rest/v1/loyalty_programs?id=not.is.null`, {
       method: "PATCH",
@@ -88,57 +93,63 @@ module.exports = async function handler(req, res) {
     });
   }
 
-  // For mass push: send background push so Wallet downloads the updated pass and uses changeMessage
-  const pushMessage = serialNumber ? null : null; // always background — notification text comes from changeMessage in pass
-
-  // Get registrations — either for one card or all
+  // Get registrations
   const regsQs = serialNumber
     ? `?serial_number=eq.${serialNumber}&select=device_library_id,serial_number`
     : `?select=device_library_id,serial_number`;
 
   const regs = await fetch(`${SUPA_URL}/rest/v1/wallet_registrations${regsQs}`, { headers: H }).then(r => r.json());
-  if (!regs.length) return res.json({ pushed: 0, message: "Sin dispositivos registrados" });
+  console.log("[push] registrations found:", regs.length, JSON.stringify(regs));
 
-  // Mark registrations as updated BEFORE sending push — avoids race condition where
-  // Apple calls the list endpoint before we've written the updated_at timestamp
+  if (!regs.length) return res.json({ pushed: 0, debug: "sin_registro" });
+
+  // Mark updated BEFORE push to avoid race condition
   if (serialNumber) {
-    await fetch(`${SUPA_URL}/rest/v1/wallet_registrations?serial_number=eq.${serialNumber}`, {
+    const patchRes = await fetch(`${SUPA_URL}/rest/v1/wallet_registrations?serial_number=eq.${serialNumber}`, {
       method: "PATCH",
       headers: { ...H, "Content-Type": "application/json" },
       body: JSON.stringify({ updated_at: new Date().toISOString() })
     });
+    console.log("[push] updated_at PATCH status:", patchRes.status);
   }
 
   // Get push tokens
   const deviceIds = [...new Set(regs.map(r => r.device_library_id))];
   const devicesQs = `?device_library_id=in.(${deviceIds.join(",")})&select=device_library_id,push_token`;
   const devices = await fetch(`${SUPA_URL}/rest/v1/wallet_devices${devicesQs}`, { headers: H }).then(r => r.json());
+  console.log("[push] devices found:", devices.length);
 
-  if (!devices.length) return res.json({ pushed: 0 });
+  if (!devices.length) return res.json({ pushed: 0, debug: "sin_tokens" });
 
-  let { cert, key } = getCredentials();
+  const { cert, key } = getCredentials();
 
-  // Send background push (triggers Wallet to fetch updated pass) + optional alert notification
-  const { notificationMessage } = req.body || {};
-  const results = await Promise.allSettled(
-    devices.flatMap(d => {
-      const calls = [sendPush(d.push_token, cert, key, null)]; // background push for pass update
-      if (notificationMessage) calls.push(sendPush(d.push_token, cert, key, notificationMessage)); // alert notification
-      return calls;
-    })
+  // Build payloads: always background (triggers Wallet update) + optional alert notification
+  const bgPayload = { payload: "{}", pushType: "background", priority: "10" };
+  const alertPayload = notificationMessage ? {
+    payload: JSON.stringify({ aps: { alert: { title: "BORGERS", body: notificationMessage }, sound: "default" } }),
+    pushType: "alert",
+    priority: "10"
+  } : null;
+
+  const payloads = alertPayload ? [bgPayload, alertPayload] : [bgPayload];
+
+  const allResults = await Promise.allSettled(
+    devices.map(d => sendPushesToDevice(d.push_token, cert, key, payloads))
   );
 
-  // Remove invalid tokens (410 = device unregistered)
-  const invalid = devices
-    .filter((d, i) => results[i * (notificationMessage ? 2 : 1)]?.value?.status === 410)
-    .map(d => d.device_library_id);
+  console.log("[push] results:", JSON.stringify(allResults.map(r => r.value)));
 
+  // Remove invalid tokens
+  const invalid = devices
+    .filter((d, i) => allResults[i]?.value?.[0]?.status === 410)
+    .map(d => d.device_library_id);
   if (invalid.length) {
     await fetch(`${SUPA_URL}/rest/v1/wallet_devices?device_library_id=in.(${invalid.join(",")})`, {
       method: "DELETE", headers: H
     });
   }
 
-  const pushed = results.filter(r => r.value?.status === 200).length;
-  return res.json({ pushed, total: devices.length });
+  const pushed = allResults.filter(r => r.value?.[0]?.status === 200).length;
+  const debug = allResults.map(r => r.value);
+  return res.json({ pushed, total: devices.length, debug });
 };
