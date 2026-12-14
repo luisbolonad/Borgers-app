@@ -99,6 +99,16 @@ module.exports = async function handler(req, res) {
   const regs = await fetch(`${SUPA_URL}/rest/v1/wallet_registrations${regsQs}`, { headers: H }).then(r => r.json());
   if (!regs.length) return res.json({ pushed: 0, message: "Sin dispositivos registrados" });
 
+  // Mark registrations as updated BEFORE sending push — avoids race condition where
+  // Apple calls the list endpoint before we've written the updated_at timestamp
+  if (serialNumber) {
+    await fetch(`${SUPA_URL}/rest/v1/wallet_registrations?serial_number=eq.${serialNumber}`, {
+      method: "PATCH",
+      headers: { ...H, "Content-Type": "application/json" },
+      body: JSON.stringify({ updated_at: new Date().toISOString() })
+    });
+  }
+
   // Get push tokens
   const deviceIds = [...new Set(regs.map(r => r.device_library_id))];
   const devicesQs = `?device_library_id=in.(${deviceIds.join(",")})&select=device_library_id,push_token`;
@@ -107,26 +117,25 @@ module.exports = async function handler(req, res) {
   if (!devices.length) return res.json({ pushed: 0 });
 
   let { cert, key } = getCredentials();
-  // Always send background push — notification text comes from changeMessage in the updated pass fields
-  const results = await Promise.allSettled(devices.map(d => sendPush(d.push_token, cert, key, null)));
+
+  // Send background push (triggers Wallet to fetch updated pass) + optional alert notification
+  const { notificationMessage } = req.body || {};
+  const results = await Promise.allSettled(
+    devices.flatMap(d => {
+      const calls = [sendPush(d.push_token, cert, key, null)]; // background push for pass update
+      if (notificationMessage) calls.push(sendPush(d.push_token, cert, key, notificationMessage)); // alert notification
+      return calls;
+    })
+  );
 
   // Remove invalid tokens (410 = device unregistered)
-  const invalid = results
-    .map((r, i) => r.value?.status === 410 ? devices[i].device_library_id : null)
-    .filter(Boolean);
+  const invalid = devices
+    .filter((d, i) => results[i * (notificationMessage ? 2 : 1)]?.value?.status === 410)
+    .map(d => d.device_library_id);
 
   if (invalid.length) {
     await fetch(`${SUPA_URL}/rest/v1/wallet_devices?device_library_id=in.(${invalid.join(",")})`, {
       method: "DELETE", headers: H
-    });
-  }
-
-  // Mark registrations as updated (so pass-updated-since works correctly)
-  if (serialNumber) {
-    await fetch(`${SUPA_URL}/rest/v1/wallet_registrations?serial_number=eq.${serialNumber}`, {
-      method: "PATCH",
-      headers: { ...H, "Content-Type": "application/json" },
-      body: JSON.stringify({ updated_at: new Date().toISOString() })
     });
   }
 
