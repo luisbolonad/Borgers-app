@@ -125,9 +125,8 @@ module.exports = async function handler(req, res) {
 
   const { cert, key } = getCredentials();
 
-  // Build payloads: always background (triggers Wallet update) + optional alert notification
-  // content-available:1 is required in modern iOS to properly wake Wallet in background
-  const bgPayload = { payload: JSON.stringify({ aps: { "content-available": 1 } }), pushType: "background", priority: "5" };
+  // Wallet pass update: empty payload {} is the correct format per Apple PassKit docs
+  const bgPayload = { payload: "{}", pushType: "background", priority: "5" };
   const alertPayload = notificationMessage ? {
     payload: JSON.stringify({ aps: { alert: { title: "BORGERS", body: notificationMessage }, sound: "default" } }),
     pushType: "alert",
