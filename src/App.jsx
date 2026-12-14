@@ -6929,6 +6929,7 @@ function FidelizacionClientes(){
   const [selCliente,setSelCliente]=useState(null);
   const [clienteCards,setClienteCards]=useState([]);
   const [clienteTxns,setClienteTxns]=useState([]);
+  const [clienteGiftCards,setClienteGiftCards]=useState([]);
   const [loadingDetail,setLoadingDetail]=useState(false);
   const [editModal,setEditModal]=useState(false);
   const [editForm,setEditForm]=useState({});
@@ -6948,11 +6949,13 @@ function FidelizacionClientes(){
     setEditForm({nombre:c.nombre||"",telefono:c.telefono||"",email:c.email||"",fecha_nacimiento:c.fecha_nacimiento||""});
     setLoadingDetail(true);
     try{
-      const[cards,txns]=await Promise.all([
+      const queries=[
         supaGet("loyalty_cards","?customer_id=eq."+c.id),
         supaGet("loyalty_transactions","?customer_id=eq."+c.id+"&order=created_at.desc&limit=500")
-      ]);
-      setClienteCards(cards);setClienteTxns(txns);
+      ];
+      if(c.telefono)queries.push(supaGet("gift_cards","?sold_to_phone=eq."+encodeURIComponent(c.telefono)+"&order=created_at.desc"));
+      const[cards,txns,gcs=[]]=await Promise.all(queries);
+      setClienteCards(cards);setClienteTxns(txns);setClienteGiftCards(gcs||[]);
     }catch(e){}
     setLoadingDetail(false);
   }
@@ -6986,20 +6989,20 @@ function FidelizacionClientes(){
     {msg&&msgBar(msg)}
 
     {(()=>{
-      // Total consumido: parse $ from descripcion for puntos, count visits for sellos
-      const totalGastadoPuntos=clienteTxns.filter(t=>t.tipo==="puntos").reduce((sum,t)=>{
-        const m=t.descripcion?.match(/\$(\d+\.?\d*)/);
-        if(m)return sum+parseFloat(m[1]);
+      const parseDolar=desc=>{const m=(desc||"").match(/\$(\d+\.?\d*)/);return m?parseFloat(m[1]):0;};
+      const consumoSellos=clienteTxns.filter(t=>t.tipo==="sello").reduce((s,t)=>s+parseDolar(t.descripcion),0);
+      const consumoPuntos=clienteTxns.filter(t=>t.tipo==="puntos").reduce((s,t)=>{
+        const v=parseDolar(t.descripcion);
+        if(v>0)return s+v;
         const card=clienteCards.find(c=>c.id===t.card_id);
         const prog=progs.find(p=>p.id===card?.program_id);
         const ppp=Number(prog?.config?.puntos_por_peso)||0.2;
-        return sum+(t.valor/ppp);
+        return s+(t.valor/ppp);
       },0);
-      const totalSellos=clienteTxns.filter(t=>t.tipo==="sello").length;
       const totalCanjes=clienteTxns.filter(t=>t.tipo==="canje").length;
-      const consumoLabel=totalGastadoPuntos>0?"$"+totalGastadoPuntos.toFixed(2):totalSellos>0?totalSellos+" visitas":"—";
       const stats=[
-        ["Total consumido",consumoLabel],
+        ["Consumo sellos",consumoSellos>0?"$"+consumoSellos.toFixed(2):"—"],
+        ["Consumo puntos",consumoPuntos>0?"$"+consumoPuntos.toFixed(2):"—"],
         ["Premios canjeados",totalCanjes],
         ["Registro",fmt(selCliente.created_at)],
         ["Nacimiento",selCliente.fecha_nacimiento?fmt(selCliente.fecha_nacimiento):"—"],
@@ -7033,6 +7036,24 @@ function FidelizacionClientes(){
             <div style={{fontSize:11,color:MUT}}>{card.sellos||0}/{max} sellos</div>
           </>}
           {prog?.tipo==="puntos"&&<div style={{fontSize:20,fontWeight:700,color:ACC}}>{card.puntos||0}<span style={{fontSize:11,color:MUT,marginLeft:4}}>puntos</span></div>}
+        </div>;
+      })}
+    </Card>}
+
+    {!loadingDetail&&clienteGiftCards.length>0&&<Card xtra={{marginBottom:16}}>
+      <div style={{fontWeight:600,fontSize:13,marginBottom:12}}>GIFT CARDS ({clienteGiftCards.length})</div>
+      {clienteGiftCards.map(gc=>{
+        const pct=gc.amount>0?Math.round((gc.balance/gc.amount)*100):0;
+        const statusColor=gc.status==="active"?GRN:gc.status==="used"?MUT:RED;
+        return<div key={gc.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"8px 0",borderBottom:b1(BRD)}}>
+          <div>
+            <div style={{fontSize:13,fontWeight:600,fontFamily:"monospace"}}>{gc.code}</div>
+            <div style={{fontSize:11,color:MUT}}>Vence: {fmt(gc.expires_at)}</div>
+          </div>
+          <div style={{textAlign:"right"}}>
+            <div style={{fontSize:13,fontWeight:700,color:GRN}}>${(gc.balance||0).toFixed(2)} <span style={{fontSize:10,color:MUT}}>/ ${(gc.amount||0).toFixed(2)}</span></div>
+            <div style={{fontSize:10,color:statusColor}}>{pct}% restante · {gc.status==="active"?"Activa":gc.status==="used"?"Usada":"Cancelada"}</div>
+          </div>
         </div>;
       })}
     </Card>}
