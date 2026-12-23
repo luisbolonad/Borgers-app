@@ -25,6 +25,11 @@ const supaGet = (table, query="") => supa(table, "GET", null, query);
 const supaPost = (table, body) => supa(table, "POST", body);
 const supaPatch = (table, query, body) => supa(table, "PATCH", body, query);
 const supaDelete = (table, query) => supa(table, "DELETE", null, query);
+// Avisa al usuario que un cambio no llegó a la base de datos
+function avisarNoGuardado(e,detalle=""){
+  console.error(e);
+  alert("No se guardó. Revisa tu internet e intenta otra vez."+(detalle?"\n\n"+detalle:""));
+}
 async function supaUpsert(table, body){
   const url = SUPA_URL + "/rest/v1/" + table;
   const res = await fetch(url, {
@@ -266,15 +271,15 @@ return <div style={{position:"fixed",inset:0,background:"#000000CC",zIndex:1000,
 </div>
   </div>;
 }
-function Confirmar({mensaje,onSi,onNo}){
+function Confirmar({mensaje,onSi,onNo,titulo="Confirmar eliminación",icono="🗑",textoSi="Sí, eliminar",peligro=true}){
 return <div style={{position:"fixed",inset:0,background:"#000000CC",zIndex:2000,display:"flex",alignItems:"center",justifyContent:"center",padding:20}}>
 <div style={{background:CRD,border:b1(BRD),borderRadius:16,width:"100%",maxWidth:380,padding:28,textAlign:"center"}}>
-<div style={{fontSize:28,marginBottom:12}}>🗑</div>
-<div style={{fontWeight:600,fontSize:15,marginBottom:8}}>Confirmar eliminación</div>
+<div style={{fontSize:28,marginBottom:12}}>{icono}</div>
+<div style={{fontWeight:600,fontSize:15,marginBottom:8}}>{titulo}</div>
 <div style={{fontSize:13,color:MUT,marginBottom:24}}>{mensaje}</div>
 <div style={{display:"flex",gap:10,justifyContent:"center"}}>
 <Btn v="ghost" onClick={onNo}>Cancelar</Btn>
-<Btn v="danger" xtra={{background:RED,color:"#fff",fontWeight:600}} onClick={onSi}>Sí, eliminar</Btn>
+<Btn v={peligro?"danger":"primary"} xtra={peligro?{background:RED,color:"#fff",fontWeight:600}:{}} onClick={onSi}>{textoSi}</Btn>
 </div>
 </div>
   </div>;
@@ -756,18 +761,20 @@ async function savePartial(catToSave){
 const itemsScope=catToSave==="Todas"?inv:inv.filter(i=>i.categoria===catToSave);
 const d=itemsScope.filter(i=>cF[i.id]!==undefined&&cF[i.id]!==i.stock).map(i=>({id:i.id,nombre:i.nombre,anterior:i.stock,nuevo:cF[i.id]}));
 if(d.length===0){alert("No hay cambios en "+(catToSave==="Todas"?"el inventario completo":catToSave)+".");return;}
+try{await Promise.all(d.map(x=>supaPatch("inventario","?id=eq."+x.id,{stock:x.nuevo})));}
+catch(e){avisarNoGuardado(e,"Tu conteo sigue en pantalla.");return;}
 setInv(p=>p.map(i=>{const x=d.find(x=>x.id===i.id);return x?{...i,stock:x.nuevo}:i;}));
 setHI(p=>[...p,{id:Date.now(),fecha:today(),tipo:"Inventario Físico",descripcion:(catToSave!=="Todas"?"["+catToSave+"] ":"")+d.length+" ítems ajustados",diffs:d}]);
-await Promise.all(d.map(x=>supaPatch("inventario","?id=eq."+x.id,{stock:x.nuevo}).catch(console.error)));
 setCF(p=>{const n={...p};d.forEach(x=>delete n[x.id]);return n;});
 alert(d.length+" ítems guardados"+(catToSave!=="Todas"?" ("+catToSave+")":"")+".");
 }
 async function saveF(){
 const d=inv.filter(i=>cF[i.id]!==undefined&&cF[i.id]!==i.stock).map(i=>({id:i.id,nombre:i.nombre,anterior:i.stock,nuevo:cF[i.id]}));
 if(d.length>0){
+try{await Promise.all(d.map(x=>supaPatch("inventario","?id=eq."+x.id,{stock:x.nuevo})));}
+catch(e){avisarNoGuardado(e,"Tu conteo sigue en pantalla.");return;}
 setInv(p=>p.map(i=>{const x=d.find(x=>x.id===i.id);return x?{...i,stock:x.nuevo}:i;}));
 setHI(p=>[...p,{id:Date.now(),fecha:today(),tipo:"Inventario Físico",descripcion:d.length+" ítems ajustados",diffs:d}]);
-await Promise.all(d.map(x=>supaPatch("inventario","?id=eq."+x.id,{stock:x.nuevo}).catch(console.error)));
 }
 setMF(false);setCF({});alert("Inventario físico finalizado."+(d.length>0?" "+d.length+" ítems ajustados.":""));
 }
@@ -1006,7 +1013,12 @@ const cc=r=>r.ings.reduce((s,ing)=>{const item=inv.find(i=>i.id===ing.invId);ret
 if(mF)return <div>
 <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:24}}>
 <h1 style={{fontFamily:"'Bebas Neue'",fontSize:36,letterSpacing:2}}>STOCK FÍSICO PRODUCCIÓN</h1>
-<div style={{display:"flex",gap:10}}><Btn v="ghost" onClick={()=>setMF(false)}>Cancelar</Btn><Btn onClick={()=>{rp.forEach(r=>{const ns=cF[r.id]??gs(r.id);ss(r.id,ns);supaPatch("recetas_produccion","?id=eq."+r.id,{stock:ns}).catch(console.error);});setMF(false);alert("Stock actualizado.");}}>Confirmar</Btn></div>
+<div style={{display:"flex",gap:10}}><Btn v="ghost" onClick={()=>setMF(false)}>Cancelar</Btn><Btn onClick={async()=>{
+const nuevos=rp.map(r=>({id:r.id,stock:cF[r.id]??gs(r.id)}));
+try{await Promise.all(nuevos.map(n=>supaPatch("recetas_produccion","?id=eq."+n.id,{stock:n.stock})));}
+catch(e){avisarNoGuardado(e,"Tu conteo sigue en pantalla.");return;}
+nuevos.forEach(n=>ss(n.id,n.stock));setMF(false);alert("Stock actualizado.");
+}}>Confirmar</Btn></div>
 </div>
 <Card xtra={{padding:0}}>
 <table><thead><tr><th>Producto</th><th>Sistema</th><th>Físico</th><th>Diferencia</th></tr></thead>
@@ -1512,6 +1524,16 @@ const[despacho,setDespacho]=useState([]);
 const refXlsx=useRef();
 const[modalAutoReq,setModalAutoReq]=useState(false);
 const[autoReqData,setAutoReqData]=useState(null); // {prod:[...], externos:{provId:[...]}}
+const[itemsOcultos,setItemsOcultos]=useState([]); // ítems del pedido que el formulario no puede mostrar
+const guardandoRef=useRef(false);
+// Evita que un doble toque guarde dos veces
+async function unaVez(fn){
+if(guardandoRef.current)return false;
+guardandoRef.current=true;
+try{return await fn();}finally{guardandoRef.current=false;}
+}
+// Dos ítems son el mismo si coinciden en nombre; si alguno no lo tiene, por producto
+const mismoItem=(a,b)=>a.itemNombre&&b.itemNombre?a.itemNombre===b.itemNombre:a.prodId===b.prodId;
 const reqsDeEsta=reqs.filter(r=>r.sucursal===sucSel);
 // Solo puede haber un req en borrador o enviado por sucursal
 const activo=reqsDeEsta.find(r=>r.estado==="borrador"||r.estado==="enviado");
@@ -1566,7 +1588,9 @@ setAutoReqData({prod,externos,fecha:ultCierre.fecha,sucursal:sucSel});
 setModalAutoReq(true);
 
 }
-function confirmarAutoReqProd(itemsSeleccionados){
+// Devuelve true solo si el borrador quedó guardado
+async function confirmarAutoReqProd(itemsSeleccionados){
+if(activo){alert("Ya hay un requerimiento sin entregar para "+sucSel+". Edítalo o espera a que se entregue.");return false;}
 // Incluir TODOS los ítems con cantidad > 0
 // Guardar nombre del ítem directamente, sin requerir match con recetas de producción
 const items=itemsSeleccionados.filter(i=>i.cantidad>0).map(i=>{
@@ -1582,8 +1606,15 @@ itemNombre:i.itemNombre, // guardar nombre siempre
 cantidad:i.cantidad
 };
 });
-if(!items.length)return;
-setReqs(p=>[{id:Date.now(),sucursal:sucSel,fecha:today(),semana:getWeek(),estado:"borrador",items,despacho:[]},...p]);
+if(!items.length){alert("Agrega al menos una cantidad > 0");return false;}
+const data={sucursal:sucSel,fecha:today(),semana:getWeek(),estado:"borrador",items,despacho:[]};
+return unaVez(async()=>{
+try{
+const[created]=await supaPost("requerimientos",data);
+setReqs(p=>[{...data,...created},...p]);
+return true;
+}catch(e){avisarNoGuardado(e,"Las cantidades siguen en pantalla.");return false;}
+});
 }
 function exportarOrdenCompra(provNombre,items){
 if(!xlsxReady){alert("SheetJS cargando...");return;}
@@ -1601,48 +1632,64 @@ window.XLSX.writeFile(wb,"orden_"+provNombre.replace(/ /g,"*")+"*"+sucSel.replac
 function rpDeSuc(suc){return rp.filter(r=>matchMarcasRp(r.marcas,sucsMarcas?.[suc]||[]));}
 function abrirNuevo(){
 setItems(rpDeSuc(sucSel).map(r=>({prodId:r.id,cantidad:0})));
+setItemsOcultos([]);
 setFecha(today());
 setEditId(null);
 setModal("form");
 }
 function abrirEditar(req){
 // Precarga con cantidades existentes
+const mostrados=new Set();
 const its=rpDeSuc(sucSel).map(r=>{
 const ex=req.items.find(i=>i.prodId===r.id);
-return{prodId:r.id,cantidad:ex?.cantidad||0};
+if(ex)mostrados.add(ex);
+return{...ex,prodId:r.id,cantidad:ex?.cantidad||0};
 });
 setItems(its);
+setItemsOcultos(req.items.filter(i=>!mostrados.has(i)));
 setFecha(req.fecha);
 setEditId(req.id);
 setModal("form");
 }
 async function guardar(){
-const f=items.filter(i=>i.cantidad>0);
+const f=[...items.filter(i=>i.cantidad>0),...itemsOcultos];
 if(!f.length){alert("Agrega al menos una cantidad > 0");return;}
+await unaVez(async()=>{
+try{
 if(editId){
-  await supaPatch("requerimientos","?id=eq."+editId,{fecha,items:f}).catch(console.error);
+  await supaPatch("requerimientos","?id=eq."+editId,{fecha,items:f});
   setReqs(p=>p.map(r=>r.id===editId?{...r,fecha,items:f}:r));
 }else{
   const data={sucursal:sucSel,fecha,semana:getWeek(),estado:"borrador",items:f,despacho:[]};
-  const[created]=await supaPost("requerimientos",data).catch(()=>[data]);
+  const[created]=await supaPost("requerimientos",data);
   setReqs(p=>[{...data,...created},...p]);
 }
 setModal(null);
+}catch(e){avisarNoGuardado(e,"Las cantidades siguen en pantalla.");}
+});
 }
 async function enviar(id){
-await supaPatch("requerimientos","?id=eq."+id,{estado:"enviado"}).catch(console.error);
+await unaVez(async()=>{
+try{
+await supaPatch("requerimientos","?id=eq."+id,{estado:"enviado"});
 setReqs(p=>p.map(r=>r.id===id?{...r,estado:"enviado"}:r));
+}catch(e){avisarNoGuardado(e,"El pedido todavía no se ha enviado.");}
+});
 }
 function abrirDespacho(req){
-const d=req.items.map(it=>({prodId:it.prodId,cantDespachada:it.cantidad}));
+const d=req.items.map(it=>({prodId:it.prodId,itemNombre:it.itemNombre,cantDespachada:it.cantidad}));
 setDespacho(d);
 setDespachoId(req.id);
 setModal("despacho");
 }
 async function guardarDespacho(){
-await supaPatch("requerimientos","?id=eq."+despachoId,{estado:"entregado",despacho}).catch(console.error);
+await unaVez(async()=>{
+try{
+await supaPatch("requerimientos","?id=eq."+despachoId,{estado:"entregado",despacho});
 setReqs(p=>p.map(r=>r.id===despachoId?{...r,estado:"entregado",despacho}:r));
 setModal(null);
+}catch(e){avisarNoGuardado(e,"Las cantidades siguen en pantalla.");}
+});
 }
 async function onXlsx(e){
 const file=e.target.files[0];if(!file)return;e.target.value="";
@@ -1755,7 +1802,7 @@ return <div>
           req.items.map((it,i)=>{
             const prod=rp.find(r=>r.id===it.prodId);
             const nomb2=it.itemNombre||prod?.nombre||"?";
-            const disp=req.despacho?.find(d=>d.prodId===it.prodId);
+            const disp=req.despacho?.find(d=>mismoItem(d,it));
             const diff=disp?disp.cantDespachada-it.cantidad:null;
             return <tr key={req.id+"-"+i}>
               {i===0&&<td style={{fontFamily:"'DM Mono'",fontSize:12,color:MUT,verticalAlign:"top"}} rowSpan={req.items.length}>{req.fecha}</td>}
@@ -1794,13 +1841,14 @@ return <div>
       return <div key={r.id} style={{display:"grid",gridTemplateColumns:"1fr 110px 60px",gap:10,marginBottom:10,alignItems:"center"}}>
         <div><div style={{fontWeight:500,fontSize:13}}>{r.nombre}</div><div style={{fontSize:11,color:MUT}}>{r.unidad}</div></div>
         <input type="number" min="0" step="0.01" value={val}
-          onChange={e=>setItems(p=>[...p.filter(i=>i.prodId!==r.id),{prodId:r.id,cantidad:parseFloat(e.target.value)||0}])}
+          onChange={e=>setItems(p=>[...p.filter(i=>i.prodId!==r.id),{...p.find(i=>i.prodId===r.id),prodId:r.id,cantidad:parseFloat(e.target.value)||0}])}
           style={{textAlign:"center"}}/>
         <span style={{fontSize:11,color:MUT}}>{r.unidad}</span>
       </div>;
     })}
   </div>
   <div style={{background:BG,borderRadius:8,padding:12,marginBottom:16,fontSize:12,color:MUT}}>
+    {itemsOcultos.length>0&&<div style={{marginBottom:8}}>También se mantienen en el pedido: {itemsOcultos.map(i=>(i.itemNombre||"?")+" ("+fmtN(i.cantidad)+")").join(", ")}.</div>}
     El requerimiento se guardará como <strong style={{color:TXT}}>Borrador</strong>. Podrás seguir editándolo hasta que presiones "Enviar pedido".
   </div>
   <div style={{display:"flex",gap:10,justifyContent:"flex-end"}}>
@@ -1818,13 +1866,13 @@ return <div>
     <tbody>
       {reqs.find(r=>r.id===despachoId)?.items.map((it,i)=>{
         const prod=rp.find(r=>r.id===it.prodId);
-        const val=despacho.find(d=>d.prodId===it.prodId)?.cantDespachada??it.cantidad;
+        const val=despacho.find(d=>mismoItem(d,it))?.cantDespachada??it.cantidad;
         return <tr key={i}>
           <td style={{fontWeight:500}}>{it.itemNombre||prod?.nombre||"?"}</td>
           <td style={{fontFamily:"'DM Mono'",color:MUT}}>{fmtN(it.cantidad)}</td>
           <td>
             <input type="number" min="0" step="0.01" value={val}
-              onChange={e=>setDespacho(p=>[...p.filter(d=>d.prodId!==it.prodId),{prodId:it.prodId,cantDespachada:parseFloat(e.target.value)||0}])}
+              onChange={e=>setDespacho(p=>[...p.filter(d=>!mismoItem(d,it)),{prodId:it.prodId,itemNombre:it.itemNombre,cantDespachada:parseFloat(e.target.value)||0}])}
               style={{width:100,textAlign:"center"}}/>
           </td>
         </tr>;
@@ -1914,14 +1962,13 @@ return <div style={{position:"fixed",inset:0,background:"#000000CC",zIndex:1000,
             <div style={{fontSize:12,color:MUT}}>Puedes editarlo en el módulo de Requerimientos antes de enviarlo</div>
           </div>
         </div>
-        :<Btn onClick={()=>{
+        :<Btn onClick={async()=>{
           const sel=prod.map(({item,rpId,necesidad})=>({
             rpId,
             itemNombre:item.nombre,
-            cantidad:cantsProd[rpId||item.id]||necesidad
+            cantidad:cantsProd[rpId||item.id]??necesidad
           }));
-          onConfirmProd(sel);
-          setProdConfirmado(true);
+          if(await onConfirmProd(sel))setProdConfirmado(true);
         }}>Crear requerimiento borrador (Producción)</Btn>
       }
     </div>}
@@ -2439,8 +2486,10 @@ const saldoFin=calcSaldo(form.fin_billetes,form.fin_monedas);
 const totalEq=["ventas_medianet","nota_credito","pedidos_ya","uber","rappi","pagina_web","transferencias","total_contificado"].reduce((s,k)=>s+(parseFloat(form[k])||0),0);
 const ventaEfectivo=saldoFin-saldoIni+(parseFloat(form.pago_delivery)||0)+(parseFloat(form.gastos_autorizados)||0)-(parseFloat(form.reposicion_caja)||0);
 const totalContificado=parseFloat(form.total_contificado)||0;
-const calcFaltante=Math.max(0,totalContificado-ventaEfectivo);
-const calcSobrante=Math.max(0,ventaEfectivo-totalContificado);
+// Redondeo a centavos: sin esto, 0.1+0.2 genera una diferencia falsa de $0,00
+const difCaja=Math.round((ventaEfectivo-totalContificado)*100)/100;
+const calcFaltante=Math.max(0,-difCaja);
+const calcSobrante=Math.max(0,difCaja);
 const saldoFinalAlCierre=saldoFin-(parseFloat(form.venta_efectivo_entregado)||0);
 function abrirNuevo(){
   const nn=nextNum();
@@ -2459,7 +2508,9 @@ function abrirVer(c){
   setModoVer(true);
 }
 function horaValida(h){return /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test((h||"").trim());}
+const guardandoRef=useRef(false);
 async function guardar(cerrar){
+  if(guardandoRef.current)return;
   if(!form.responsable.trim()){alert("El nombre del responsable es obligatorio.");return;}
   if(!form.caja_num){alert("El número de caja es obligatorio.");return;}
   if(!form.fecha){alert("La fecha es obligatoria.");return;}
@@ -2468,14 +2519,19 @@ async function guardar(cerrar){
   if((calcFaltante>0||calcSobrante>0)&&!form.observaciones.trim()){alert("Existe una diferencia (faltante/sobrante). Debe ingresar una observación con la explicación.");return;}
   const esCerradoActual=editId&&cierresCaja.find(c=>c.id===editId)?.estado==="cerrado";
   const data={...form,faltante:calcFaltante,sobrante:calcSobrante,sucursal:sucSel,estado:cerrar||esCerradoActual?"cerrado":"borrador"};
-  if(editId){
-    await supaPatch("cierres_caja","?id=eq."+editId,data).catch(console.error);
-    setCierresCaja(p=>p.map(c=>c.id===editId?{...c,...data}:c));
-  }else{
-    const[created]=await supaPost("cierres_caja",data).catch(()=>[data]);
-    setCierresCaja(p=>[{...data,id:created?.id||Date.now()},...p]);
-  }
-  setVista("lista");
+  guardandoRef.current=true;
+  try{
+    if(editId){
+      await supaPatch("cierres_caja","?id=eq."+editId,data);
+      setCierresCaja(p=>p.map(c=>c.id===editId?{...c,...data}:c));
+    }else{
+      const[created]=await supaPost("cierres_caja",data);
+      setCierresCaja(p=>[{...data,id:created?.id||Date.now()},...p]);
+    }
+    setVista("lista");
+  }catch(e){
+    avisarNoGuardado(e,(cerrar?"La caja NO se cerró. ":"")+"Lo que escribiste sigue en pantalla.");
+  }finally{guardandoRef.current=false;}
 }
 const cierresSuc=[...cierresCaja.filter(c=>c.sucursal===sucSel)].sort((a,b)=>b.caja_num-a.caja_num);
 const calcTotalEq=c=>["ventas_medianet","nota_credito","pedidos_ya","uber","rappi","pagina_web","transferencias","total_contificado"].reduce((s,k)=>s+(parseFloat(c[k])||0),0);
@@ -2495,7 +2551,7 @@ if(vista==="form"){
       <div style={{display:"flex",gap:8}}>
         <Btn v="ghost" onClick={()=>{setVista("lista");setModoVer(false);}}>← Volver</Btn>
         {!bloqueado&&<Btn v="ghost" onClick={()=>guardar(false)}>💾 Guardar borrador</Btn>}
-        {!bloqueado&&<Btn v="success" onClick={()=>setConfirmar({msg:"¿Confirmar y cerrar esta caja? El staff no podrá editarla después.",fn:()=>guardar(true)})}>✓ Cerrar Caja</Btn>}
+        {!bloqueado&&<Btn v="success" onClick={()=>setConfirmar({msg:"Después de cerrarla, los usuarios Staff no podrán editarla.",fn:()=>guardar(true)})}>✓ Cerrar Caja</Btn>}
         {cerrado&&esAdmin&&!modoVer&&<Btn onClick={()=>guardar(false)}>Guardar cambios</Btn>}
         {modoVer&&(!cerrado||esAdmin)&&<Btn v="ghost" onClick={()=>setModoVer(false)}>✏️ Editar</Btn>}
       </div>
@@ -2596,7 +2652,7 @@ if(vista==="form"){
         <span style={{fontWeight:600,color:TXT}}>{form.responsable||"___________"}</span>.
       </div>
     </Card>
-    {confirmar&&<Confirmar mensaje={confirmar.msg} onSi={()=>{confirmar.fn();setConfirmar(null);}} onNo={()=>setConfirmar(null)}/>}
+    {confirmar&&<Confirmar titulo="¿Cerrar la caja?" icono="💵" textoSi="Sí, cerrar caja" peligro={false} mensaje={confirmar.msg} onSi={()=>{confirmar.fn();setConfirmar(null);}} onNo={()=>setConfirmar(null)}/>}
   </div>;
 }
 // Vista lista / historial
@@ -2645,7 +2701,7 @@ return <div>
               <div style={{display:"flex",gap:6}}>
                 {(cerrado||esAdmin)&&<button onClick={()=>abrirVer(c)} style={{background:FNT,color:MUT,border:"none",borderRadius:4,padding:"4px 10px",fontSize:11,cursor:"pointer"}}>Ver</button>}
                 {(!cerrado||esAdmin)&&<button onClick={()=>abrirEditar(c)} style={{background:cerrado?ACC+"18":GRN+"18",color:cerrado?ACC:GRN,border:"none",borderRadius:4,padding:"4px 10px",fontSize:11,cursor:"pointer"}}>Editar</button>}
-                {esAdmin&&<button onClick={()=>setConfirmar({msg:"¿Eliminar este cuadre de caja?",fn:async()=>{await supaDelete("cierres_caja","?id=eq."+c.id).catch(console.error);setCierresCaja(p=>p.filter(x=>x.id!==c.id));}})} style={{background:RED+"18",color:RED,border:"none",borderRadius:4,padding:"4px 8px",fontSize:11,cursor:"pointer"}}>X</button>}
+                {esAdmin&&<button onClick={()=>setConfirmar({msg:"¿Eliminar este cuadre de caja?",fn:async()=>{try{await supaDelete("cierres_caja","?id=eq."+c.id);}catch(e){avisarNoGuardado(e);return;}setCierresCaja(p=>p.filter(x=>x.id!==c.id));}})} style={{background:RED+"18",color:RED,border:"none",borderRadius:4,padding:"4px 8px",fontSize:11,cursor:"pointer"}}>X</button>}
               </div>
             </td>
           </tr>;
@@ -2711,17 +2767,23 @@ setInvSucs(p=>[...p,{sucursal:sucSel,items:[]}]);
 },[sucSel]);
 // Recargar registros de la sucursal al entrar al módulo o cambiar sucursal
 // Esto evita que datos del día anterior no aparezcan por tener el app abierto de antes
+// Sucursal cuyos registros ya se leyeron. El día se crea después de leer: si se crea antes,
+// la lectura lo borra de la pantalla y lo que se escribe no se guarda.
+const[sucCargada,setSucCargada]=useState(null);
 useEffect(()=>{
   if(!sucSel)return;
+  let vigente=true;
   supaGet("registros_sucursales",`?sucursal=eq.${encodeURIComponent(sucSel)}&order=fecha.desc&limit=30`)
     .then(rows=>{
       if(!Array.isArray(rows)||!rows.length)return;
+      if(!vigente)return;
       const nuevos=rows.map(r=>({...r,numInv:r.numInv||1,filas:r.filas||[],ventas:r.ventas||[]}));
       setRegsSucs(p=>{
         const sinEsta=p.filter(r=>r.sucursal!==sucSel);
         return [...sinEsta,...nuevos];
       });
-    }).catch(()=>{});
+    }).catch(console.error).finally(()=>{if(vigente)setSucCargada(sucSel);});
+  return()=>{vigente=false;};
 },[sucSel]);
 function matchMarcas(itemMarcas,sucMarcasArr){if(!sucMarcasArr||sucMarcasArr.length===0)return true;if(!itemMarcas||itemMarcas.length===0)return true;if(itemMarcas.includes("General"))return true;return itemMarcas.some(m=>sucMarcasArr.includes(m));}
 const items=[...sucData.items].filter(i=>matchMarcas(i.marcas,sucsMarcas?.[sucSel]||[])).sort((a,b)=>a.nombre.localeCompare(b.nombre,"es"));
@@ -2809,6 +2871,41 @@ const d=new Date(fec+"T12:00:00");
 d.setDate(d.getDate()+1);
 return d.toISOString().split("T")[0];
 }
+// Registro del día con cambios que no llegaron a la base: {sucursal,fecha}
+const[sinGuardar,setSinGuardar]=useState(null);
+const creandoReg=useRef({}); // altas en curso, para no crear dos veces el mismo día
+const esIdTemporal=id=>!id||id>1000000000000;
+function crearRegistro(reg){
+  const k=reg.sucursal+"__"+reg.fecha;
+  if(!creandoReg.current[k]){
+    const{id:_,...data}=reg;
+    creandoReg.current[k]=supaPost("registros_sucursales",data).then(([created])=>{
+      if(created?.id)setRegsSucs(p=>p.map(r=>r.sucursal===reg.sucursal&&r.fecha===reg.fecha&&esIdTemporal(r.id)?{...r,id:created.id}:r));
+      return created?.id;
+    }).finally(()=>{delete creandoReg.current[k];});
+  }
+  return creandoReg.current[k];
+}
+// Guarda los campos del registro; lanza error si no se pudo
+async function guardarRegistro(reg,campos){
+  let id=reg.id;
+  if(esIdTemporal(id)){
+    const enCurso=creandoReg.current[reg.sucursal+"__"+reg.fecha];
+    if(!enCurso)return crearRegistro({...reg,...campos});
+    id=await enCurso;
+  }
+  await supaPatch("registros_sucursales","?id=eq."+id,campos);
+  return id;
+}
+async function autoguardar(reg){
+  try{
+    await guardarRegistro(reg,{filas:reg.filas});
+    setSinGuardar(p=>p&&p.sucursal===reg.sucursal&&p.fecha===reg.fecha?null:p);
+  }catch(e){
+    console.error(e);
+    setSinGuardar({sucursal:reg.sucursal,fecha:reg.fecha});
+  }
+}
 function asegurarReg(fec,suc,itemsList){
 const itsToUse=itemsList||sucData.items;
 setRegsSucs(p=>{
@@ -2832,9 +2929,7 @@ const ant=cerrados[0]||cualquiera[0];
       return{itemId:i.id,invInicial,ingreso:0,egreso:0,stockFinal:invInicial,stockReal:"",obs:""};
     });
     const nuevoReg={numInv:nextNumInv(suc,p),sucursal:suc,fecha:fec,filas,ventas:[],estado:"abierto"};
-    supaPost("registros_sucursales",nuevoReg).then(([created])=>{
-      if(created?.id) setRegsSucs(pp=>pp.map(r=>r.sucursal===suc&&r.fecha===fec&&r.id>1000000000000?{...r,id:created.id}:r));
-    }).catch(console.error);
+    crearRegistro(nuevoReg).catch(e=>{console.error(e);setSinGuardar({sucursal:suc,fecha:fec});});
     return[...p,{id:Date.now(),...nuevoReg}];
   }else{
     const idsExistentes=new Set(existe.filas.map(f=>f.itemId));
@@ -2851,6 +2946,7 @@ const ant=cerrados[0]||cualquiera[0];
 }
 // Actualizar campo de una fila
 const saveRegTimer=useRef(null);
+const cerrandoRef=useRef(false);
 function setFila(itemId,campo,valor){
 setRegsSucs(p=>{
 const next=p.map(r=>{
@@ -2870,16 +2966,7 @@ return{...r,filas};
 clearTimeout(saveRegTimer.current);
 saveRegTimer.current=setTimeout(()=>{
 const reg=next.find(r=>r.sucursal===sucSel&&r.fecha===fecha);
-if(reg){
-if(reg.id&&reg.id<1000000000000){
-supaPatch("registros_sucursales","?id=eq."+reg.id,{filas:reg.filas}).catch(console.error);
-}else{
-const{id:_,...data}=reg;
-supaPost("registros_sucursales",data).then(([created])=>{
-if(created?.id) setRegsSucs(pp=>pp.map(r=>r.sucursal===sucSel&&r.fecha===fecha?{...r,id:created.id}:r));
-}).catch(console.error);
-}
-}
+if(reg)autoguardar(reg);
 },800);
 return next;
 });
@@ -3006,8 +3093,8 @@ window.XLSX.writeFile(wb,"plantilla_items.xlsx");
 }
 // Al cambiar sucursal o fecha, asegurar registro
 useEffect(()=>{
-if(sucSel&&fecha&&items.length>0)asegurarReg(fecha,sucSel,items);
-},[sucSel,fecha,items.length,regsSucs.filter(r=>r.sucursal===sucSel&&r.estado==="cerrado").length]);
+if(sucSel&&sucCargada===sucSel&&fecha&&items.length>0)asegurarReg(fecha,sucSel,items);
+},[sucSel,sucCargada,fecha,items.length,regsSucs.filter(r=>r.sucursal===sucSel&&r.estado==="cerrado").length]);
 const eC={borrador:"muted",cerrado:"green"};
 return <div>
 <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:24}}>
@@ -3037,7 +3124,12 @@ return <div>
   })}
 </div>
 {/* ── REGISTRO DEL DÍA ── */}
-{vista==="hoy"&&<div>
+{sinGuardar&&<div style={{background:RED+"18",border:b1(RED+"66"),borderRadius:10,padding:"12px 16px",marginBottom:16,display:"flex",gap:12,alignItems:"center",justifyContent:"space-between",flexWrap:"wrap"}}>
+  <div style={{fontSize:14,color:TXT}}>⚠️ <strong>Hay cambios sin guardar</strong> del {sinGuardar.fecha}. No salgas de esta pantalla. Revisa tu internet y toca Reintentar.</div>
+  <Btn onClick={()=>{const reg=regsSucs.find(r=>r.sucursal===sinGuardar.sucursal&&r.fecha===sinGuardar.fecha);if(reg)autoguardar(reg);}}>Reintentar</Btn>
+</div>}
+{vista==="hoy"&&sucCargada!==sucSel&&<div style={{padding:24,textAlign:"center",color:MUT}}>Cargando inventario...</div>}
+{vista==="hoy"&&sucCargada===sucSel&&<div>
   <div style={{display:"flex",gap:12,alignItems:"center",marginBottom:16,flexWrap:"wrap"}}>
     <LI label="Fecha del registro">
       <input type="date" value={fecha} onChange={e=>{setFecha(e.target.value);}} style={{width:180}}/>
@@ -3056,8 +3148,8 @@ return <div>
           :f.invInicial;
         return{...f,invInicial:nuevoInicial,stockFinal:nuevoInicial+(parseFloat(f.ingreso)||0)-(parseFloat(f.egreso)||0)};
       });
+      try{await guardarRegistro(regHoy,{filas:filasActualizadas});}catch(e){avisarNoGuardado(e);return;}
       setRegsSucs(p=>p.map(r=>r.sucursal===sucSel&&r.fecha===fecha?{...r,filas:filasActualizadas}:r));
-      await supaPatch("registros_sucursales",`?id=eq.${regHoy.id}`,{filas:filasActualizadas}).catch(console.error);
       alert(`Inv. inicial actualizado desde el ${ant.fecha}.`);
     }}>🔄 Recargar inv. inicial</Btn>}
     {items.length===0&&<div style={{color:MUT,fontSize:13,marginTop:16}}>Esta sucursal no tiene ítems configurados. Ve a la pestaña "Ítems" para agregar.</div>}
@@ -3155,9 +3247,10 @@ return <div>
             {diaCerrado
               ?<>
                 <Bdg c="green">Día cerrado</Bdg>
-                {esSuperAdmin&&<Btn s="sm" v="ghost" onClick={()=>{
+                {esSuperAdmin&&<Btn s="sm" v="ghost" onClick={async()=>{
+                  try{await supaPatch("registros_sucursales","?sucursal=eq."+encodeURIComponent(sucSel)+"&fecha=eq."+fecha,{estado:"abierto"});}
+                  catch(e){avisarNoGuardado(e);return;}
                   setRegsSucs(p=>p.map(r=>r.sucursal===sucSel&&r.fecha===fecha?{...r,estado:"abierto"}:r));
-                  supaPatch("registros_sucursales","?sucursal=eq."+encodeURIComponent(sucSel)+"&fecha=eq."+fecha,{estado:"abierto"}).catch(console.error);
                   setDiaCerrado(false);
                 }}>Reabrir</Btn>}
                 {(!esPasado||esSuperAdmin)&&<Btn s="sm" onClick={()=>{
@@ -3169,27 +3262,21 @@ return <div>
                 xtra={!hayVentas?{opacity:0.4,cursor:"not-allowed"}:{}}
                 onClick={async()=>{
                   if(!hayVentas)return;
-                  let regFinal=null;
-                  setRegsSucs(p=>{
-                    const existe=p.find(r=>r.sucursal===sucSel&&r.fecha===fecha);
-                    if(existe){
-                      regFinal={...existe,estado:"cerrado"};
-                      return p.map(r=>r.sucursal===sucSel&&r.fecha===fecha?regFinal:r);
-                    }else{
-                      const filas=items.map(i=>({itemId:i.id,invInicial:0,ingreso:0,egreso:0,stockFinal:0,stockReal:"",obs:""}));
-                      regFinal={id:Date.now(),numInv:nextNumInv(sucSel,p),sucursal:sucSel,fecha,filas,ventas:[],estado:"cerrado"};
-                      return[...p,regFinal];
-                    }
-                  });
-                  if(regFinal){
-                    if(regFinal.id&&typeof regFinal.id==="number"&&regFinal.id>1000000000000){
-                      const{id:_,...data}=regFinal;
-                      supaPost("registros_sucursales",data).catch(console.error);
-                    }else{
-                      supaPatch("registros_sucursales","?id=eq."+regFinal.id,{estado:"cerrado"}).catch(console.error);
-                    }
-                  }
-                  setDiaCerrado(true);
+                  if(cerrandoRef.current)return;
+                  cerrandoRef.current=true;
+                  clearTimeout(saveRegTimer.current);
+                  const base=regHoy||{id:Date.now(),numInv:nextNumInv(sucSel),sucursal:sucSel,fecha,ventas:[],
+                    filas:items.map(i=>({itemId:i.id,invInicial:0,ingreso:0,egreso:0,stockFinal:0,stockReal:"",obs:""}))};
+                  try{
+                    const id=await guardarRegistro(base,{filas:base.filas,estado:"cerrado"});
+                    const cerrado={...base,id,estado:"cerrado"};
+                    setRegsSucs(p=>[...p.filter(r=>!(r.sucursal===sucSel&&r.fecha===fecha)),cerrado]);
+                    setSinGuardar(p=>p&&p.sucursal===sucSel&&p.fecha===fecha?null:p);
+                    setDiaCerrado(true);
+                  }catch(e){
+                    setSinGuardar({sucursal:sucSel,fecha});
+                    avisarNoGuardado(e,"El día NO se cerró. Lo que escribiste sigue en pantalla.");
+                  }finally{cerrandoRef.current=false;}
                 }}>Cerrar día</Btn>
             }
           </div>
@@ -3249,54 +3336,29 @@ return <div>
   </LI>
   <div style={{display:"flex",gap:10,justifyContent:"flex-end",marginTop:20}}>
     <Btn v="ghost" onClick={()=>setModalNuevoInv(false)}>Cancelar</Btn>
-    <Btn onClick={()=>{
+    <Btn onClick={async()=>{
       if(!nuevaFechaInv){return;}
-      let nuevoData=null;
-      let existeId=null;
-      setRegsSucs(p=>{
-        const ultCierre=[...p]
-          .filter(r=>r.sucursal===sucSel&&r.estado==="cerrado"&&r.fecha<nuevaFechaInv)
-          .sort((a,b)=>b.fecha.localeCompare(a.fecha))[0];
-        const filas=items.map(i=>{
-          const filaAnt=ultCierre?.filas.find(f=>f.itemId===i.id);
-          const invInicial=filaAnt
-            ?(filaAnt.stockReal!=null&&filaAnt.stockReal!==""
-              ?parseFloat(filaAnt.stockReal)||0
-              :parseFloat(filaAnt.stockFinal)||0)
-            :0;
-          return{itemId:i.id,invInicial,ingreso:0,egreso:0,stockFinal:invInicial,stockReal:"",obs:""};
-        });
-        const existe=p.find(r=>r.sucursal===sucSel&&r.fecha===nuevaFechaInv);
-        if(existe){
-          // Actualizar filas del registro existente con los valores correctos
-          existeId=existe.id;
-          return p.map(r=>r.sucursal===sucSel&&r.fecha===nuevaFechaInv?{...r,filas,estado:"abierto"}:r);
-        }else{
-          const nnum=nextNumInv(sucSel,p);
-          nuevoData={numInv:nnum,sucursal:sucSel,fecha:nuevaFechaInv,filas,ventas:[],estado:"abierto"};
-          return[...p,{id:Date.now(),...nuevoData}];
-        }
+      if(cerrandoRef.current)return;
+      const ultCierre=[...regsSucs]
+        .filter(r=>r.sucursal===sucSel&&r.estado==="cerrado"&&r.fecha<nuevaFechaInv)
+        .sort((a,b)=>b.fecha.localeCompare(a.fecha))[0];
+      const filas=items.map(i=>{
+        const filaAnt=ultCierre?.filas.find(f=>f.itemId===i.id);
+        const invInicial=filaAnt
+          ?(filaAnt.stockReal!=null&&filaAnt.stockReal!==""
+            ?parseFloat(filaAnt.stockReal)||0
+            :parseFloat(filaAnt.stockFinal)||0)
+          :0;
+        return{itemId:i.id,invInicial,ingreso:0,egreso:0,stockFinal:invInicial,stockReal:"",obs:""};
       });
-      if(existeId){
-        // Calcular filas de nuevo para el patch (estado ya en memoria)
-        const ultCierre=[...regsSucs]
-          .filter(r=>r.sucursal===sucSel&&r.estado==="cerrado"&&r.fecha<nuevaFechaInv)
-          .sort((a,b)=>b.fecha.localeCompare(a.fecha))[0];
-        const filas=items.map(i=>{
-          const filaAnt=ultCierre?.filas.find(f=>f.itemId===i.id);
-          const invInicial=filaAnt
-            ?(filaAnt.stockReal!=null&&filaAnt.stockReal!==""
-              ?parseFloat(filaAnt.stockReal)||0
-              :parseFloat(filaAnt.stockFinal)||0)
-            :0;
-          return{itemId:i.id,invInicial,ingreso:0,egreso:0,stockFinal:invInicial,stockReal:"",obs:""};
-        });
-        supaPatch("registros_sucursales","?id=eq."+existeId,{filas,estado:"abierto"}).catch(console.error);
-      }else if(nuevoData){
-        supaPost("registros_sucursales",nuevoData).then(([created])=>{
-          if(created?.id) setRegsSucs(pp=>pp.map(r=>r.sucursal===sucSel&&r.fecha===nuevaFechaInv&&r.id>1000000000000?{...r,id:created.id}:r));
-        }).catch(console.error);
-      }
+      const base=regsSucs.find(r=>r.sucursal===sucSel&&r.fecha===nuevaFechaInv)
+        ||{id:Date.now(),numInv:nextNumInv(sucSel),sucursal:sucSel,fecha:nuevaFechaInv,ventas:[]};
+      cerrandoRef.current=true;
+      try{
+        const id=await guardarRegistro(base,{filas,estado:"abierto"});
+        setRegsSucs(p=>[...p.filter(r=>!(r.sucursal===sucSel&&r.fecha===nuevaFechaInv)),{...base,id,filas,estado:"abierto"}]);
+      }catch(e){avisarNoGuardado(e,"El nuevo inventario NO se abrió.");return;}
+      finally{cerrandoRef.current=false;}
       setFecha(nuevaFechaInv);
       setModalNuevoInv(false);
     }}>Confirmar apertura</Btn>
@@ -3452,6 +3514,11 @@ const[filtSuc,setFiltSuc]=useState("");
 const[editVenta,setEditVenta]=useState(null);
 const[formVenta,setFormVenta]=useState({});
 const[confVenta,setConfVenta]=useState(false);
+const AVISO_INVENTARIO="La venta se guardó, pero el inventario de ese día no se actualizó. No la registres otra vez: avisa a tu administrador.";
+const verCostoVenta=userActivo?.rol==="superadmin"; // costo y utilidad al registrar ventas: solo Superadmin
+const guardandoRef=useRef(false);
+const[guardando,setGuardando]=useState(false);
+const[ventasPrevias,setVentasPrevias]=useState(0); // ventas que ese día ya tiene en la base
 const getDraft=()=>{try{return JSON.parse(localStorage.getItem("borgers_venta_borrador")||"null");}catch{return null;}};
 const[hayBorrador,setHayBorrador]=useState(()=>!!getDraft());
 function abrirEditVenta(x){setFormVenta({fecha:x.fecha,sucursal:x.sucursal,rId:x.rId,cant:x.cant});setEditVenta(x);}
@@ -3490,7 +3557,7 @@ async function guardarVenta(){
   const nuevo={fecha:formVenta.fecha,sucursal:formVenta.sucursal,rId:parseInt(formVenta.rId),cant:parseFloat(formVenta.cant)||0};
   const viejo={fecha:editVenta.fecha,sucursal:editVenta.sucursal,rId:editVenta.rId,cant:editVenta.cant};
   // Actualizar venta en DB
-  await supaPatch("ventas","?id=eq."+editVenta.id,nuevo).catch(console.error);
+  try{await supaPatch("ventas","?id=eq."+editVenta.id,nuevo);}catch(e){avisarNoGuardado(e);return;}
   setVentas(p=>p.map(v=>v.id===editVenta.id?{...v,...nuevo}:v));
   // Actualizar egresos en registros_sucursales
   const egresosViejos=calcEgresosPorItem(viejo.rId,viejo.cant);
@@ -3508,7 +3575,7 @@ async function guardarVenta(){
     afectadas.forEach(key=>{
       const[suc,fec]=key.split("__");
       const reg=draft.find(r=>r.sucursal===suc&&r.fecha===fec);
-      if(reg)supaPatch("registros_sucursales","?id=eq."+reg.id,{filas:reg.filas}).catch(console.error);
+      if(reg)supaPatch("registros_sucursales","?id=eq."+reg.id,{filas:reg.filas}).catch(e=>{console.error(e);alert(AVISO_INVENTARIO);});
     });
     return draft;
   });
@@ -3516,14 +3583,14 @@ async function guardarVenta(){
 }
 async function eliminarVenta(x){
   if(!window.confirm("¿Eliminar esta venta?"))return;
-  await supaDelete("ventas","?id=eq."+x.id).catch(console.error);
+  try{await supaDelete("ventas","?id=eq."+x.id);}catch(e){avisarNoGuardado(e);return;}
   setVentas(p=>p.filter(v=>v.id!==x.id));
   // Revertir egresos en registros_sucursales
   const egresos=calcEgresosPorItem(x.rId,x.cant);
   setRegsSucs(prev=>{
     const draft=aplicarDeltaEgresos([...prev],x.sucursal,x.fecha,egresos,-1);
     const reg=draft.find(r=>r.sucursal===x.sucursal&&r.fecha===x.fecha);
-    if(reg)supaPatch("registros_sucursales","?id=eq."+reg.id,{filas:reg.filas}).catch(console.error);
+    if(reg)supaPatch("registros_sucursales","?id=eq."+reg.id,{filas:reg.filas}).catch(e=>{console.error(e);alert(AVISO_INVENTARIO);});
     return draft;
   });
 }
@@ -3567,7 +3634,8 @@ function calcEgresosCombo(combo,slotsSel,cant){const m={};(combo.slots||[]).forE
 const precioConIva=(r)=>r.precio*(1+ivaRate);
 const dTotalIngreso=dResumen.reduce((s,{r,cant})=>s+precioConIva(r)*cant,0)+dResumenCombos.reduce((s,{r,cant})=>s+precioConIva(r)*cant,0);
 const dTotalCosto=dResumen.reduce((s,{r,cant})=>s+cc(r)*cant,0)+dResumenCombos.reduce((s,{r,cant,slotsSel})=>s+ccComboConSel(r,slotsSel,cant),0);
-function confirmarDia(){
+async function confirmarDia(){
+if(guardandoRef.current)return;
 if(!dResumen.length&&!dResumenCombos.length){return;}
 for(const{r,cant,slotsSel}of dResumenCombos){
   for(const slot of(r.slots||[])){
@@ -3577,15 +3645,34 @@ for(const{r,cant,slotsSel}of dResumenCombos){
     if(Math.abs(suma-cant)>0.001){alert(`Combo "${r.nombre}" — slot "${slot.nombre}": las opciones suman ${suma} pero vendiste ${cant}. Ajusta el desglose.`);return;}
   }
 }
-setConfVenta(true);
+guardandoRef.current=true;setGuardando(true);
+try{
+  const previas=await supaGet("ventas","?select=id&sucursal=eq."+encodeURIComponent(dSuc)+"&fecha=eq."+dFecha);
+  setVentasPrevias(previas.length);
+  setConfVenta(true);
+}catch(e){avisarNoGuardado(e,"Las cantidades siguen en pantalla.");}
+finally{guardandoRef.current=false;setGuardando(false);}
 }
 async function ejecutarConfirmarDia(){
+if(guardandoRef.current)return;
+guardandoRef.current=true;setGuardando(true);
+try{await registrarVentasDia();}
+finally{guardandoRef.current=false;setGuardando(false);}
+}
+async function registrarVentasDia(){
 const nuevas=[
   ...dResumen.map(({r,cant})=>({fecha:dFecha,sucursal:dSuc,rId:r.id,cant,iva_rate:ivaRate,slots_sel:{}})),
   ...dResumenCombos.map(({r,cant,slotsSel})=>({fecha:dFecha,sucursal:dSuc,rId:r.id,cant,iva_rate:ivaRate,slots_sel:slotsSel})),
 ];
-await Promise.all(nuevas.map(v=>supaPost("ventas",v).catch(console.error)));
-setVentas(p=>[...nuevas.map((v,i)=>({...v,id:Date.now()+i})),...p]);
+// Una sola petición: o se guardan todas las ventas o ninguna
+let creadas;
+try{creadas=await supaPost("ventas",nuevas);}
+catch(e){avisarNoGuardado(e,"Las cantidades siguen en pantalla.");return;}
+setVentas(p=>[...creadas,...p]);
+localStorage.removeItem("borgers_venta_borrador");
+setHayBorrador(false);
+setConfVenta(false);
+setModal(false);
 
 // Calcular egresos por ítem de sucursal según recetas vendidas
 const egresosPorItem={};
@@ -3601,10 +3688,10 @@ dResumenCombos.forEach(({r,cant,slotsSel})=>{
   const m=calcEgresosCombo(r,slotsSel,cant);
   Object.entries(m).forEach(([k,v])=>{egresosPorItem[k]=(egresosPorItem[k]||0)+v;});
 });
-if(Object.keys(egresosPorItem).length===0){setModal(false);return;}
+if(Object.keys(egresosPorItem).length===0)return;
 // Obtener ítems de la sucursal para mapear nombre → itemId
 const sucData=invSucs.find(s=>s.sucursal===dSuc);
-if(!sucData){setModal(false);return;}
+if(!sucData)return;
 // Actualizar egreso en el registro del día de esa sucursal
 setRegsSucs(p=>{
   const existe=p.find(r=>r.sucursal===dSuc&&r.fecha===dFecha);
@@ -3624,20 +3711,18 @@ setRegsSucs(p=>{
   let regActualizado=null;
   if(existe){
     regActualizado={...existe,filas:actualizarFilas(existe.filas)};
-    supaPatch("registros_sucursales","?id=eq."+existe.id,{filas:regActualizado.filas}).catch(console.error);
+    supaPatch("registros_sucursales","?id=eq."+existe.id,{filas:regActualizado.filas}).catch(e=>{console.error(e);alert(AVISO_INVENTARIO);});
     return p.map(r=>r.sucursal===dSuc&&r.fecha===dFecha?regActualizado:r);
   }else{
     const filas=actualizarFilas(filaBase);
     regActualizado={id:Date.now(),sucursal:dSuc,fecha:dFecha,filas,ventas:[],estado:"abierto"};
     const{id:_,...data}=regActualizado;
-    supaPost("registros_sucursales",data).catch(console.error);
+    supaPost("registros_sucursales",data).then(([created])=>{
+      if(created?.id)setRegsSucs(pp=>pp.map(r=>r.id===regActualizado.id?{...r,id:created.id}:r));
+    }).catch(e=>{console.error(e);alert(AVISO_INVENTARIO);});
     return[...p,regActualizado];
   }
 });
-localStorage.removeItem("borgers_venta_borrador");
-setHayBorrador(false);
-setConfVenta(false);
-setModal(false);
 }
 function matchMarcasCos(itemMarcas,sucMarcasArr){if(!sucMarcasArr||sucMarcasArr.length===0)return true;if(!itemMarcas||itemMarcas.length===0)return true;if(itemMarcas.includes("General"))return true;return itemMarcas.some(m=>sucMarcasArr.includes(m));}
 function cc(r){
@@ -3884,26 +3969,29 @@ return <div>
         <span style={{fontFamily:"'DM Mono'",color:GRN}}>{fmt(precioConIva(r)*cant)}</span>
       </div>
     ))}
-    <div style={{borderTop:b1(BRD),marginTop:10,paddingTop:10,display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8,textAlign:"center"}}>
+    <div style={{borderTop:b1(BRD),marginTop:10,paddingTop:10,display:"grid",gridTemplateColumns:verCostoVenta?"1fr 1fr 1fr":"1fr",gap:8,textAlign:"center"}}>
       <div><div style={{fontSize:10,color:MUT,marginBottom:2}}>INGRESOS</div><div style={{fontFamily:"'DM Mono'",fontWeight:700,color:GRN}}>{fmt(dTotalIngreso)}</div></div>
-      <div><div style={{fontSize:10,color:MUT,marginBottom:2}}>COSTOS</div><div style={{fontFamily:"'DM Mono'",fontWeight:700,color:RED}}>{fmt(dTotalCosto)}</div></div>
-      <div><div style={{fontSize:10,color:MUT,marginBottom:2}}>UTILIDAD</div><div style={{fontFamily:"'DM Mono'",fontWeight:700,color:dTotalIngreso-dTotalCosto>0?ACC:RED}}>{fmt(dTotalIngreso-dTotalCosto)}</div></div>
+      {verCostoVenta&&<div><div style={{fontSize:10,color:MUT,marginBottom:2}}>COSTOS</div><div style={{fontFamily:"'DM Mono'",fontWeight:700,color:RED}}>{fmt(dTotalCosto)}</div></div>}
+      {verCostoVenta&&<div><div style={{fontSize:10,color:MUT,marginBottom:2}}>UTILIDAD</div><div style={{fontFamily:"'DM Mono'",fontWeight:700,color:dTotalIngreso-dTotalCosto>0?ACC:RED}}>{fmt(dTotalIngreso-dTotalCosto)}</div></div>}
     </div>
   </Card>}
   {confVenta?<div style={{background:FNT,border:`1px solid ${ACC}55`,borderRadius:10,padding:16,marginTop:8}}>
     <div style={{fontFamily:"'Bebas Neue'",fontSize:16,color:ACC,letterSpacing:1,marginBottom:10}}>CONFIRMAR REGISTRO</div>
+    {ventasPrevias>0&&<div style={{background:RED+"18",border:b1(RED+"66"),borderRadius:8,padding:12,marginBottom:14,fontSize:14,color:TXT,lineHeight:1.5}}>
+      ⚠️ <strong>Este día ya tiene ventas registradas.</strong> Si continúas, estas se sumarán a las que ya hay. Si ya las registraste, toca "Revisar más" y luego "Cancelar".
+    </div>}
     <div style={{fontSize:13,color:TXT,marginBottom:14,lineHeight:1.6}}>
       ¿Estás seguro que deseas registrar <strong>{dResumen.length+dResumenCombos.length}</strong> producto(s) para el <strong>{dFecha}</strong> en <strong>{dSuc}</strong>?<br/>
       Total ingresos: <strong style={{color:GRN}}>{fmt(dTotalIngreso)}</strong> &nbsp;·&nbsp; Esta acción registrará las ventas y descontará el inventario.
     </div>
     <div style={{display:"flex",gap:10,justifyContent:"flex-end"}}>
-      <Btn v="ghost" onClick={()=>setConfVenta(false)}>Revisar más</Btn>
-      <Btn onClick={ejecutarConfirmarDia}>Sí, registrar ventas</Btn>
+      <Btn v="ghost" onClick={()=>setConfVenta(false)} disabled={guardando}>Revisar más</Btn>
+      <Btn onClick={ejecutarConfirmarDia} disabled={guardando}>{guardando?"Guardando...":ventasPrevias>0?"Sí, sumar estas ventas":"Sí, registrar ventas"}</Btn>
     </div>
   </div>:<div style={{display:"flex",gap:10,justifyContent:"flex-end",marginTop:8}}>
     <Btn v="ghost" onClick={()=>setModal(false)}>Cancelar</Btn>
     <Btn v="ghost" onClick={guardarPendiente} disabled={!dResumen.length&&!dResumenCombos.length}>⏸ Guardar pendiente</Btn>
-    <Btn onClick={confirmarDia} disabled={!dResumen.length&&!dResumenCombos.length}>Confirmar ventas del día</Btn>
+    <Btn onClick={confirmarDia} disabled={guardando||(!dResumen.length&&!dResumenCombos.length)}>{guardando?"Revisando...":"Confirmar ventas del día"}</Btn>
   </div>}
 </Mdl>}
 
@@ -5685,6 +5773,8 @@ const[modalCompletar,setModalCompletar]=useState(null);
 const[notaInput,setNotaInput]=useState("");
 const[archivos,setArchivos]=useState([]);
 const[subiendo,setSubiendo]=useState(false);
+const subiendoRef=useRef(false);
+const[libreOk,setLibreOk]=useState(false);
 const[fechaRep,setFechaRep]=useState(hoyFecha);
 const[repRecs,setRepRecs]=useState([]);
 const[filtroSuc,setFiltroSuc]=useState("");
@@ -5748,10 +5838,12 @@ async function handleMedia(e,esVideo){
   setArchivos(p=>[...p,{file,previewUrl,tipo:esVideo?"video":"foto",uploading:false,url:null}]);
 }
 function quitarArchivo(i){setArchivos(p=>{URL.revokeObjectURL(p[i].previewUrl);return p.filter((_,j)=>j!==i);});}
-async function guardarActividad(){
-  if(!modalCompletar)return;
-  if(archivos.length===0&&!notaInput.trim()){alert("Agrega al menos una foto/video o una nota.");return;}
-  setSubiendo(true);
+// Devuelve true solo si la actividad quedó guardada
+async function guardarActividad(actividad,nota){
+  if(!actividad||subiendoRef.current)return false;
+  if(archivos.length===0&&!nota.trim()){alert("Agrega al menos una foto/video o una nota.");return false;}
+  subiendoRef.current=true;setSubiendo(true);
+  let guardada=false;
   try{
     const uploads=await Promise.all(archivos.map(async(a)=>{
       if(a.url)return{url:a.url,tipo:a.tipo};
@@ -5760,12 +5852,14 @@ async function guardarActividad(){
     }));
     const miSuc=userActivo?.sucursal||"";
     const hora=new Date().toTimeString().slice(0,5);
-    const rec={user_id:userId,sucursal:miSuc,tipo_id:modalCompletar.tipo_id||null,tipo_nombre:modalCompletar.tipo_nombre||"",asignacion_id:modalCompletar.asig_id||null,slot_index:modalCompletar.slot_index??null,fecha:hoyFecha,hora,nota:notaInput,archivos:uploads};
+    const rec={user_id:userId,sucursal:miSuc,tipo_id:actividad.tipo_id||null,tipo_nombre:actividad.tipo_nombre||"",asignacion_id:actividad.asig_id||null,slot_index:actividad.slot_index??null,fecha:hoyFecha,hora,nota,archivos:uploads};
     const[created]=await supaPost("act_registros",rec);
     setRecs(p=>[created||{...rec,id:Date.now()},...p]);
     setModalCompletar(null);setNotaInput("");setArchivos([]);
-  }catch(err){alert("Error al guardar: "+err.message);}
-  setSubiendo(false);
+    guardada=true;
+  }catch(err){avisarNoGuardado(err,"Tus fotos y tu nota siguen en pantalla.");}
+  subiendoRef.current=false;setSubiendo(false);
+  return guardada;
 }
 const userMap={};users.forEach(u=>{userMap[u.id]=u;});
 const allAsigsCombined=asigs;
@@ -5867,12 +5961,16 @@ return <div>
         const tipoNombre=sel?.options[sel.selectedIndex]?.dataset?.nombre||"";
         if(!tipoId){alert("Selecciona un tipo de actividad.");return;}
         if(archivos.length===0){alert("Agrega al menos una foto o video.");return;}
-        setModalCompletar({asig_id:null,tipo_id:tipoId,tipo_nombre:tipoNombre,_nota:nota?.value||""});
-        setNotaInput(nota?.value||"");
-        await guardarActividad();
+        setLibreOk(false);
+        if(await guardarActividad({tipo_id:tipoId,tipo_nombre:tipoNombre},nota?.value||"")){
+          sel.value="";nota.value="";
+          setLibreOk(true);
+          setTimeout(()=>setLibreOk(false),5000);
+        }
       }}>
       {subiendo?"GUARDANDO...":"✓ GUARDAR ACTIVIDAD"}
     </Btn>
+    {libreOk&&<div style={{marginTop:12,background:GRN+"18",color:GRN,borderRadius:8,padding:"12px 14px",fontSize:15,fontWeight:600,textAlign:"center"}}>✅ Actividad guardada</div>}
   </Card>
 </div>}
 {/* ── Tab: Reporte (admin) ── */}
@@ -5946,7 +6044,7 @@ return <div>
     {archivos.length===0&&<div style={{background:FNT,borderRadius:8,padding:"20px",textAlign:"center",color:MUT,fontSize:13,marginBottom:14}}>Sin evidencia. Agrega al menos una foto o video.</div>}
     <div style={{display:"flex",gap:10,justifyContent:"flex-end"}}>
       <Btn v="ghost" onClick={()=>{setModalCompletar(null);setArchivos([]);setNotaInput("");}}>Cancelar</Btn>
-      <Btn v="success" onClick={guardarActividad} xtra={{opacity:archivos.length===0||subiendo?0.4:1}}>{subiendo?"Guardando...":"✓ Guardar"}</Btn>
+      <Btn v="success" onClick={()=>guardarActividad(modalCompletar,notaInput)} xtra={{opacity:archivos.length===0||subiendo?0.4:1}}>{subiendo?"Guardando...":"✓ Guardar"}</Btn>
     </div>
   </Card>
 </div>}
