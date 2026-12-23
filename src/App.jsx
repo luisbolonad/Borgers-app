@@ -636,7 +636,8 @@ return <>
     Salir
   </button>
 </div>
-<div style={{marginLeft:menuAbierto?220:56,flex:1,padding:28,minWidth:0,transition:"margin-left 0.2s ease"}}>
+{/* El espacio de arriba deja libre el recuadro fijo del usuario */}
+<div style={{marginLeft:menuAbierto?220:56,flex:1,padding:"72px 28px 28px",minWidth:0,transition:"margin-left 0.2s ease"}}>
 {notifStatus!=="unsupported"&&notifStatus!=="denied"&&!notifActivadaParaUsuario&&<div style={{background:ACC+"18",border:"1px solid "+ACC+"44",borderRadius:10,padding:"10px 16px",marginBottom:20,display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,flexWrap:"wrap"}}>
   <div style={{fontSize:13,color:TXT}}>🔔 <strong>Activa las notificaciones</strong> para recibir avisos de tus actividades</div>
   <button onClick={activarNotificaciones} style={{background:ACC,color:"#000",border:"none",borderRadius:8,padding:"7px 18px",fontWeight:700,fontSize:13,cursor:"pointer",whiteSpace:"nowrap"}}>Activar ahora</button>
@@ -3515,7 +3516,7 @@ const[editVenta,setEditVenta]=useState(null);
 const[formVenta,setFormVenta]=useState({});
 const[confVenta,setConfVenta]=useState(false);
 const AVISO_INVENTARIO="La venta se guardó, pero el inventario de ese día no se actualizó. No la registres otra vez: avisa a tu administrador.";
-const verCostoVenta=userActivo?.rol==="superadmin"; // costo y utilidad al registrar ventas: solo Superadmin
+const verCostos=userActivo?.rol==="superadmin"; // costo, utilidad y margen: solo Superadmin
 const guardandoRef=useRef(false);
 const[guardando,setGuardando]=useState(false);
 const[ventasPrevias,setVentasPrevias]=useState(0); // ventas que ese día ya tiene en la base
@@ -3760,10 +3761,10 @@ return <div>
 </div>
 </div>
 
-<div style={{display:"grid",gridTemplateColumns:userActivo?.rol==="staff_suc"?"1fr":"repeat(3,1fr)",gap:16,marginBottom:24}}>
+<div style={{display:"grid",gridTemplateColumns:verCostos?"repeat(3,1fr)":"1fr",gap:16,marginBottom:24}}>
   <SC label="Ingresos" value={fmt(tI)} sub="Total ingresos" color={GRN} icon="📈"/>
-  {userActivo?.rol!=="staff_suc"&&<SC label="Costos" value={fmt(tC)} sub="Costo ingredientes" color={RED} icon="📉"/>}
-  {userActivo?.rol!=="staff_suc"&&<SC label="Utilidad" value={fmt(u)} sub={"Margen: "+(tI>0?(u/tI*100).toFixed(2):0)+"%"} color={u>0?ACC:RED} icon="💰"/>}
+  {verCostos&&<SC label="Costos" value={fmt(tC)} sub="Costo ingredientes" color={RED} icon="📉"/>}
+  {verCostos&&<SC label="Utilidad" value={fmt(u)} sub={"Margen: "+(tI>0?(u/tI*100).toFixed(2):0)+"%"} color={u>0?ACC:RED} icon="💰"/>}
 </div>
 {userActivo?.rol!=="staff_suc"&&<div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:20,marginBottom:20}}>
   <Card>
@@ -3771,10 +3772,10 @@ return <div>
     {ps.map(({suc,i,c,u})=>(
       <div key={suc} style={{marginBottom:14,paddingBottom:14,borderBottom:b1(BRD)}}>
         <div style={{fontWeight:600,marginBottom:8}}>{suc}</div>
-        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8}}>
+        <div style={{display:"grid",gridTemplateColumns:verCostos?"1fr 1fr 1fr":"1fr",gap:8}}>
           <div><div style={{fontSize:10,color:MUT,marginBottom:2}}>INGRESOS</div><div style={{fontFamily:"'DM Mono'",fontSize:13,color:GRN}}>{fmt(i)}</div></div>
-          <div><div style={{fontSize:10,color:MUT,marginBottom:2}}>COSTOS</div><div style={{fontFamily:"'DM Mono'",fontSize:13,color:RED}}>{fmt(c)}</div></div>
-          <div><div style={{fontSize:10,color:MUT,marginBottom:2}}>UTILIDAD</div><div style={{fontFamily:"'DM Mono'",fontSize:13,color:u>0?ACC:RED}}>{fmt(u)}</div></div>
+          {verCostos&&<div><div style={{fontSize:10,color:MUT,marginBottom:2}}>COSTOS</div><div style={{fontFamily:"'DM Mono'",fontSize:13,color:RED}}>{fmt(c)}</div></div>}
+          {verCostos&&<div><div style={{fontSize:10,color:MUT,marginBottom:2}}>UTILIDAD</div><div style={{fontFamily:"'DM Mono'",fontSize:13,color:u>0?ACC:RED}}>{fmt(u)}</div></div>}
         </div>
       </div>
     ))}
@@ -3787,8 +3788,8 @@ return <div>
       const ir=vs.reduce((s,x)=>s+precioVenta(r,x)*x.cant,0);
       const mr=ir>0?((ir-cc(r)*tv)/ir*100):0;
       return <div key={r.id} style={{display:"flex",justifyContent:"space-between",marginBottom:12,paddingBottom:12,borderBottom:b1(FNT)}}>
-        <div><div style={{fontWeight:500,fontSize:13}}>{r.nombre}</div><div style={{fontSize:11,color:MUT}}>{fmtN(tv)} uds · Costo: {fmt(cc(r))}</div></div>
-        <div style={{textAlign:"right"}}><div style={{fontFamily:"'DM Mono'",fontSize:13,color:GRN}}>{fmt(ir)}</div><div style={{fontSize:11,color:mr>50?GRN:mr>30?ACC:RED}}>{mr.toFixed(2)}%</div></div>
+        <div><div style={{fontWeight:500,fontSize:13}}>{r.nombre}</div><div style={{fontSize:11,color:MUT}}>{fmtN(tv)} uds{verCostos&&<> · Costo: {fmt(cc(r))}</>}</div></div>
+        <div style={{textAlign:"right"}}><div style={{fontFamily:"'DM Mono'",fontSize:13,color:GRN}}>{fmt(ir)}</div>{verCostos&&<div style={{fontSize:11,color:mr>50?GRN:mr>30?ACC:RED}}>{mr.toFixed(2)}%</div>}</div>
       </div>;
     })}
   </Card>
@@ -3816,8 +3817,8 @@ return <div>
   <table>
     <thead><tr>
       <th>Fecha</th><th>Sucursal</th><th>Producto</th><th>Cant.</th><th>Ingreso</th>
-      {userActivo?.rol!=="staff_suc"&&<th>Costo</th>}
-      {userActivo?.rol!=="staff_suc"&&<th>Utilidad</th>}
+      {verCostos&&<th>Costo</th>}
+      {verCostos&&<th>Utilidad</th>}
       {userActivo?.rol==="superadmin"&&<th></th>}
     </tr></thead>
     <tbody>{registros.map(x=>{
@@ -3830,8 +3831,8 @@ return <div>
         <td>{r?.nombre||"?"}</td>
         <td style={{fontFamily:"'DM Mono'"}}>{fmtN(x.cant)}</td>
         <td style={{fontFamily:"'DM Mono'",color:GRN}}>{fmt(ig)}</td>
-        {userActivo?.rol!=="staff_suc"&&<td style={{fontFamily:"'DM Mono'",color:RED}}>{fmt(co)}</td>}
-        {userActivo?.rol!=="staff_suc"&&<td style={{fontFamily:"'DM Mono'",color:ig-co>0?ACC:RED}}>{fmt(ig-co)}</td>}
+        {verCostos&&<td style={{fontFamily:"'DM Mono'",color:RED}}>{fmt(co)}</td>}
+        {verCostos&&<td style={{fontFamily:"'DM Mono'",color:ig-co>0?ACC:RED}}>{fmt(ig-co)}</td>}
         {userActivo?.rol==="superadmin"&&<td><div style={{display:"flex",gap:4}}>
           <button onClick={()=>abrirEditVenta(x)} style={{background:FNT,color:MUT,border:"none",borderRadius:4,padding:"3px 7px",fontSize:11,cursor:"pointer"}}>E</button>
           <button onClick={()=>eliminarVenta(x)} style={{background:RED+"18",color:RED,border:"none",borderRadius:4,padding:"3px 7px",fontSize:11,cursor:"pointer"}}>X</button>
@@ -3969,10 +3970,10 @@ return <div>
         <span style={{fontFamily:"'DM Mono'",color:GRN}}>{fmt(precioConIva(r)*cant)}</span>
       </div>
     ))}
-    <div style={{borderTop:b1(BRD),marginTop:10,paddingTop:10,display:"grid",gridTemplateColumns:verCostoVenta?"1fr 1fr 1fr":"1fr",gap:8,textAlign:"center"}}>
+    <div style={{borderTop:b1(BRD),marginTop:10,paddingTop:10,display:"grid",gridTemplateColumns:verCostos?"1fr 1fr 1fr":"1fr",gap:8,textAlign:"center"}}>
       <div><div style={{fontSize:10,color:MUT,marginBottom:2}}>INGRESOS</div><div style={{fontFamily:"'DM Mono'",fontWeight:700,color:GRN}}>{fmt(dTotalIngreso)}</div></div>
-      {verCostoVenta&&<div><div style={{fontSize:10,color:MUT,marginBottom:2}}>COSTOS</div><div style={{fontFamily:"'DM Mono'",fontWeight:700,color:RED}}>{fmt(dTotalCosto)}</div></div>}
-      {verCostoVenta&&<div><div style={{fontSize:10,color:MUT,marginBottom:2}}>UTILIDAD</div><div style={{fontFamily:"'DM Mono'",fontWeight:700,color:dTotalIngreso-dTotalCosto>0?ACC:RED}}>{fmt(dTotalIngreso-dTotalCosto)}</div></div>}
+      {verCostos&&<div><div style={{fontSize:10,color:MUT,marginBottom:2}}>COSTOS</div><div style={{fontFamily:"'DM Mono'",fontWeight:700,color:RED}}>{fmt(dTotalCosto)}</div></div>}
+      {verCostos&&<div><div style={{fontSize:10,color:MUT,marginBottom:2}}>UTILIDAD</div><div style={{fontFamily:"'DM Mono'",fontWeight:700,color:dTotalIngreso-dTotalCosto>0?ACC:RED}}>{fmt(dTotalIngreso-dTotalCosto)}</div></div>}
     </div>
   </Card>}
   {confVenta?<div style={{background:FNT,border:`1px solid ${ACC}55`,borderRadius:10,padding:16,marginTop:8}}>
