@@ -91,6 +91,10 @@ function buildEmail(nombre, sellos, link) {
 module.exports = async (req, res) => {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
 
+  // Apagado: este endpoint no pide autenticación y cualquiera podría enviar
+  // el email a todos los clientes. No reactivar sin validar al usuario en el servidor.
+  return res.status(403).json({ error: "El envío de emails está desactivado por seguridad." });
+
   const { preview_email } = req.body || {};
 
   try {
