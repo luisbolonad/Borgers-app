@@ -40,8 +40,11 @@ module.exports = async function handler(req, res) {
 
   const resource = parts[1];
 
-  // POST /v1/log
-  if (resource === "log") return res.status(200).end();
+  // POST /v1/log — Apple Wallet sends error details here
+  if (resource === "log") {
+    try { const body = req.body; console.log("[wws/log] Apple Wallet error:", JSON.stringify(body)); } catch(e){}
+    return res.status(200).end();
+  }
 
   if (resource === "devices") {
     const deviceId = parts[2];
@@ -121,6 +124,14 @@ module.exports = async function handler(req, res) {
 
     if (!serialNumber || !token) return res.status(401).end();
 
+    // Get updated_at for If-Modified-Since handling
+    const regs = await supaGet("wallet_registrations", `?serial_number=eq.${serialNumber}&select=updated_at&limit=1`);
+    const updatedAt = regs[0]?.updated_at ? new Date(regs[0].updated_at) : new Date();
+    const ifModifiedSince = req.headers["if-modified-since"];
+    if (ifModifiedSince && new Date(ifModifiedSince) >= updatedAt) {
+      return res.status(304).end();
+    }
+
     // Gift card pass
     if (serialNumber.startsWith("gc-")) {
       const gcId = serialNumber.slice(3);
@@ -130,7 +141,7 @@ module.exports = async function handler(req, res) {
       try {
         const pkpass = await buildGiftCardPass(gc);
         res.setHeader("Content-Type", "application/vnd.apple.pkpass");
-        res.setHeader("Last-Modified", new Date().toUTCString());
+        res.setHeader("Last-Modified", updatedAt.toUTCString());
         return res.send(pkpass);
       } catch (e) {
         console.error("[wws/gc-passes]", e.message);
@@ -153,7 +164,7 @@ module.exports = async function handler(req, res) {
     try {
       const pkpass = await buildPass(card, customers[0], programs[0]);
       res.setHeader("Content-Type", "application/vnd.apple.pkpass");
-      res.setHeader("Last-Modified", new Date().toUTCString());
+      res.setHeader("Last-Modified", updatedAt.toUTCString());
       return res.send(pkpass);
     } catch (e) {
       console.error("[wws/passes]", e.message);

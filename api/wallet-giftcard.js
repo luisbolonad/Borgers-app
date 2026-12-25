@@ -1,6 +1,7 @@
 const crypto = require("crypto");
 const JSZip = require("jszip");
 const forge = require("node-forge");
+const sharp = require("sharp");
 
 const PASS_TYPE_ID = process.env.APPLE_PASS_TYPE_ID || "pass.com.borgers.loyalty";
 const TEAM_ID = process.env.APPLE_TEAM_ID || "P8LZQGN8PP";
@@ -74,34 +75,73 @@ async function getGoogleToken() {
   return d.access_token;
 }
 
-async function ensureGiftCardClass(tok) {
-  const classId = `${ISSUER_ID}.borgers_giftcards`;
-  const base = "https://walletobjects.googleapis.com/walletobjects/v1/giftCardClass";
+async function ensureGiftCardClass(tok, logoUrl) {
+  const classId = `${ISSUER_ID}.borgers_giftcards_v3`;
+  const base = "https://walletobjects.googleapis.com/walletobjects/v1/genericClass";
+  const classBody = {
+    id: classId,
+    issuerName: "BORGERS",
+    ...(logoUrl ? { logo: {
+      sourceUri: { uri: logoUrl },
+      contentDescription: { defaultValue: { language: "es", value: "BORGERS" } }
+    }} : {})
+  };
   const chk = await fetch(`${base}/${encodeURIComponent(classId)}`, {
     headers: { Authorization: `Bearer ${tok}` }
   });
-  if (chk.ok) return classId;
-  await fetch(base, {
+  if (chk.ok) {
+    // PATCH to keep logo up to date
+    await fetch(`${base}/${encodeURIComponent(classId)}`, {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" },
+      body: JSON.stringify(classBody)
+    });
+    return classId;
+  }
+  const cr = await fetch(base, {
     method: "POST",
     headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: classId,
-      issuerName: "BORGERS",
-      programLogo: {
-        sourceUri: { uri: "https://i.imgur.com/1QhMXqX.png" },
-        contentDescription: { defaultValue: { language: "es-EC", value: "BORGERS" } }
-      },
-      reviewStatus: "UNDER_REVIEW",
-      hexBackgroundColor: "#000000"
-    })
+    body: JSON.stringify(classBody)
   });
+  if (!cr.ok) {
+    const err = await cr.json().catch(() => ({}));
+    throw new Error("GC class create failed: " + JSON.stringify(err));
+  }
   return classId;
 }
+
+const SUPA_URL = "https://paqgselmbbtndgmbtbym.supabase.co";
+const SUPA_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBhcWdzZWxtYmJ0bmRnbWJ0YnltIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzU0MjMxODEsImV4cCI6MjA5MDk5OTE4MX0.l_T4xe-Q85kIWblq9OM3mudQftyaD3tzONFZ35q34Zs";
+const H = { apikey: SUPA_KEY, Authorization: `Bearer ${SUPA_KEY}` };
 
 async function buildAppleGiftCardPass(gc) {
   const balance = parseFloat(gc.balance || 0).toFixed(2);
   const original = parseFloat(gc.amount || 0).toFixed(2);
   const expiry = gc.expires_at ? gc.expires_at.split("T")[0] : "";
+
+  // Fetch gift card design config
+  const cfgRows = await fetch(`${SUPA_URL}/rest/v1/global_config?key=eq.giftcard_design`, { headers: H }).then(r => r.json()).catch(() => []);
+  const gcDesign = (cfgRows[0] || {}).value || {};
+  const logoUrl = gcDesign.logo_url || "";
+  const bgColor = gcDesign.color_bg || "#000000";
+  const accentColor = gcDesign.color_accent || "#FFC800";
+
+  // Convert hex to rgb
+  const hex = bgColor.replace("#", "");
+  const r = parseInt(hex.slice(0,2),16), g = parseInt(hex.slice(2,4),16), b = parseInt(hex.slice(4,6),16);
+  const bgRgb = `rgb(${r}, ${g}, ${b})`;
+
+  // Fetch and resize logo
+  let logoBuf = Buffer.from(ICON_B64, "base64");
+  if (logoUrl) {
+    try {
+      const raw = await fetch(logoUrl).then(r => r.arrayBuffer()).then(a => Buffer.from(a));
+      logoBuf = await sharp(raw).resize(320, 100, { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer();
+      console.log("[giftcard] logo fetched OK, size:", logoBuf.length);
+    } catch (e) {
+      console.log("[giftcard] logo fetch failed:", e.message);
+    }
+  }
 
   const passJson = {
     formatVersion: 1,
@@ -110,11 +150,12 @@ async function buildAppleGiftCardPass(gc) {
     teamIdentifier: TEAM_ID,
     organizationName: "BORGERS",
     description: "Gift Card BORGERS",
-    backgroundColor: "rgb(0, 0, 0)",
+    backgroundColor: bgRgb,
     foregroundColor: "rgb(255, 255, 255)",
-    labelColor: "rgb(255, 200, 0)",
-    webServiceURL: "https://borgers-app.vercel.app/wws/",
+    labelColor: `rgb(${parseInt(accentColor.slice(1,3),16)}, ${parseInt(accentColor.slice(3,5),16)}, ${parseInt(accentColor.slice(5,7),16)})`,
+    webServiceURL: "https://borgers-app.vercel.app/wws",
     authenticationToken: gc.id,
+    ...(expiry ? { relevantDate: new Date(expiry + "T12:00:00").toISOString() } : {}),
     storeCard: {
       primaryFields: [
         { key: "balance", label: "Saldo disponible", value: `$${balance}`, changeMessage: "Tu saldo BORGERS es ahora %@" }
@@ -124,11 +165,16 @@ async function buildAppleGiftCardPass(gc) {
         { key: "expires", label: "Válida hasta", value: expiry }
       ],
       auxiliaryFields: [
-        { key: "code", label: "Código", value: gc.code },
         ...(gc.sold_to_name ? [{ key: "owner", label: "Para", value: gc.sold_to_name }] : [])
       ],
       backFields: [
-        { key: "info", label: "¿Cómo usar?", value: "Presenta este pase en caja. El cajero escaneará el QR o ingresará el código." }
+        { key: "info", label: "¿Cómo usar?", value: "Presenta este pase en caja. El cajero escaneará el QR o ingresará el código." },
+        {
+          key: "notification",
+          label: "Notificación",
+          value: gc.notification || " ",
+          ...(gc.notification ? { changeMessage: "%@" } : {})
+        }
       ]
     },
     barcodes: [
@@ -142,7 +188,9 @@ async function buildAppleGiftCardPass(gc) {
   const manifest = {
     "pass.json": sha1(passJsonBuf),
     "icon.png": sha1(iconBuf),
-    "logo.png": sha1(iconBuf)
+    "icon@2x.png": sha1(iconBuf),
+    "logo.png": sha1(logoBuf),
+    "logo@2x.png": sha1(logoBuf)
   };
   const manifestBuf = Buffer.from(JSON.stringify(manifest));
 
@@ -179,7 +227,9 @@ async function buildAppleGiftCardPass(gc) {
   zip.file("manifest.json", manifestBuf);
   zip.file("signature", sigBuf);
   zip.file("icon.png", iconBuf);
-  zip.file("logo.png", iconBuf);
+  zip.file("icon@2x.png", iconBuf);
+  zip.file("logo.png", logoBuf);
+  zip.file("logo@2x.png", logoBuf);
   return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
 }
 
@@ -205,30 +255,47 @@ async function handler(req, res) {
     if (action === "google") {
       if (!ISSUER_ID || !SA_KEY)
         return res.status(503).json({ error: "Google Wallet no configurado" });
+
+      // Fetch gift card design for logo URL
+      const cfgRows = await fetch(`${SUPA_URL}/rest/v1/global_config?key=eq.giftcard_design`, { headers: H }).then(r => r.json()).catch(() => []);
+      const gcDesign = (cfgRows[0] || {}).value || {};
+      const logoUrl = "https://borgers-app.vercel.app/borgers-logo-square.png";
+      const bgColor = gcDesign.color_bg || "#000000";
+
       const tok = await getGoogleToken();
-      const classId = await ensureGiftCardClass(tok);
-      const objectId = `${ISSUER_ID}.borgers_gc_${gc.id}`;
+      const classId = await ensureGiftCardClass(tok, logoUrl);
+      const objectId = `${ISSUER_ID}.borgers_gc4_${gc.id}`;
       const balance = parseFloat(gc.balance || 0);
 
+      const LOGO_URL = "https://borgers-app.vercel.app/borgers-logo-square.png";
       const gcObject = {
         id: objectId, classId, state: "ACTIVE",
-        cardNumber: gc.code,
-        pin: gc.code,
-        balance: { micros: Math.round(balance * 1000000), currencyCode: "USD" },
-        balanceUpdateTime: { date: new Date().toISOString().split("T")[0] },
+        cardTitle: { defaultValue: { language: "es", value: "Gift Card BORGERS" } },
+        subheader: { defaultValue: { language: "es", value: gc.sold_to_name || "BORGERS" } },
+        header: { defaultValue: { language: "es", value: `$${balance.toFixed(2)}` } },
+        logo: {
+          sourceUri: { uri: LOGO_URL },
+          contentDescription: { defaultValue: { language: "es", value: "BORGERS" } }
+        },
+        heroImage: {
+          sourceUri: { uri: logoUrl || LOGO_URL },
+          contentDescription: { defaultValue: { language: "es", value: "BORGERS" } }
+        },
         textModulesData: [
+          { header: "Saldo disponible", body: `$${balance.toFixed(2)}`, id: "balance" },
           { header: "Valor original", body: `$${parseFloat(gc.amount || 0).toFixed(2)}`, id: "original" },
           ...(gc.sold_to_name ? [{ header: "Para", body: gc.sold_to_name, id: "owner" }] : []),
-          ...(gc.expires_at ? [{ header: "Válida hasta", body: gc.expires_at.split("T")[0], id: "expiry" }] : [])
+          ...(gc.expires_at ? [{ header: "Válida hasta", body: gc.expires_at.split("T")[0], id: "expiry" }] : []),
+          { header: "Código", body: gc.code, id: "code" }
         ],
         barcode: { type: "QR_CODE", value: gc.code, alternateText: gc.code },
-        hexBackgroundColor: "#000000"
+        hexBackgroundColor: bgColor
       };
 
       const jwt = signRS256({
         iss: SA_EMAIL, aud: "google", typ: "savetowallet",
         iat: Math.floor(Date.now() / 1000),
-        payload: { giftCardObjects: [gcObject] }
+        payload: { genericObjects: [gcObject] }
       }, SA_KEY);
 
       return res.json({ url: `https://pay.google.com/gp/v/save/${jwt}` });
