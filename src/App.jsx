@@ -3738,13 +3738,15 @@ const ventasVis=(userActivo&&(userActivo.rol==="admin_suc"||userActivo.rol==="st
 ?ventas.filter(v=>v.sucursal===userActivo.sucursal)
 :ventas;
 const precioVenta=(r,x)=>r.precio*(1+(x.iva_rate??0));
+// Costo total de una venta; en los combos depende de las opciones elegidas
+const costoVenta=(r,x)=>r.tipo==="combo"?ccComboConSel(r,x.slots_sel||{},x.cant):cc(r)*x.cant;
 const tI=ventasVis.reduce((s,x)=>{const r=rv.find(r=>r.id===x.rId);return s+(r?precioVenta(r,x)*x.cant:0);},0);
-const tC=ventasVis.reduce((s,x)=>{const r=rv.find(r=>r.id===x.rId);if(!r)return s;if(r.tipo==="combo"){if(typeof ccComboConSel==="function")return s+ccComboConSel(r,x.slots_sel||{},x.cant);return s;}return s+cc(r)*x.cant;},0);
+const tC=ventasVis.reduce((s,x)=>{const r=rv.find(r=>r.id===x.rId);return s+(r?costoVenta(r,x):0);},0);
 const u=tI-tC;
 const ps=sucsVisiblesCos.map(suc=>{
 const vs=ventas.filter(x=>x.sucursal===suc);
 const i=vs.reduce((s,x)=>{const r=rv.find(r=>r.id===x.rId);return s+(r?precioVenta(r,x)*x.cant:0);},0);
-const c=vs.reduce((s,x)=>{const r=rv.find(r=>r.id===x.rId);return s+(r?cc(r)*x.cant:0);},0);
+const c=vs.reduce((s,x)=>{const r=rv.find(r=>r.id===x.rId);return s+(r?costoVenta(r,x):0);},0);
 return{suc,i,c,u:i-c};
 });
 const ventasFiltradas=(userActivo&&(userActivo.rol==="admin_suc"||userActivo.rol==="staff_suc"))
@@ -3784,12 +3786,15 @@ return <div>
   <Card>
     <div style={{fontFamily:"'Bebas Neue'",fontSize:18,color:ACC,marginBottom:16}}>POR PRODUCTO</div>
     {rv.map(r=>{
-      const vs=ventas.filter(x=>x.rId===r.id);
+      const vs=ventasVis.filter(x=>x.rId===r.id);
       const tv=vs.reduce((s,x)=>s+x.cant,0);
       const ir=vs.reduce((s,x)=>s+precioVenta(r,x)*x.cant,0);
-      const mr=ir>0?((ir-cc(r)*tv)/ir*100):0;
+      const cr=vs.reduce((s,x)=>s+costoVenta(r,x),0);
+      const mr=ir>0?((ir-cr)/ir*100):0;
+      // Un combo no tiene costo fijo: se muestra el promedio de lo vendido
+      const costoUnidad=r.tipo!=="combo"?fmt(cc(r)):tv>0?fmt(cr/tv)+" (promedio)":"—";
       return <div key={r.id} style={{display:"flex",justifyContent:"space-between",marginBottom:12,paddingBottom:12,borderBottom:b1(FNT)}}>
-        <div><div style={{fontWeight:500,fontSize:13}}>{r.nombre}</div><div style={{fontSize:11,color:MUT}}>{fmtN(tv)} uds{verCostos&&<> · Costo: {fmt(cc(r))}</>}</div></div>
+        <div><div style={{fontWeight:500,fontSize:13}}>{r.nombre}</div><div style={{fontSize:11,color:MUT}}>{fmtN(tv)} uds{verCostos&&<> · Costo: {costoUnidad}</>}</div></div>
         <div style={{textAlign:"right"}}><div style={{fontFamily:"'DM Mono'",fontSize:13,color:GRN}}>{fmt(ir)}</div>{verCostos&&<div style={{fontSize:11,color:mr>50?GRN:mr>30?ACC:RED}}>{mr.toFixed(2)}%</div>}</div>
       </div>;
     })}
@@ -3825,7 +3830,7 @@ return <div>
     <tbody>{registros.map(x=>{
       const r=rv.find(r=>r.id===x.rId);
       const ig=r?precioVenta(r,x)*x.cant:0;
-      const co=(r?cc(r):0)*x.cant;
+      const co=r?costoVenta(r,x):0;
       return <tr key={x.id}>
         <td style={{fontFamily:"'DM Mono'",fontSize:12,color:MUT}}>{x.fecha}</td>
         <td style={{fontSize:13}}>{x.sucursal}</td>
