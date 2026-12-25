@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import jsQR from "jsqr";
+import * as XLSX from "xlsx";
 import { requestNotificationPermission, getCurrentToken, messaging, onMessage } from "./firebase";
 // ── Supabase config ──────────────────────────────────────────────────────────
 const SUPA_URL = "https://paqgselmbbtndgmbtbym.supabase.co";
@@ -6336,6 +6337,7 @@ function FidelizacionConfig({sucs}){
   const [err,setErr]=useState("");
   const [expandedProg,setExpandedProg]=useState(null);
   const [rewards,setRewards]=useState({});
+  const [exporting,setExporting]=useState(false);
 
   useEffect(()=>{loadProgs();},[]);
 
@@ -6395,10 +6397,76 @@ function FidelizacionConfig({sucs}){
     setRewards(p=>({...p,[progId]:(p[progId]||[]).filter(x=>x.id!==rId)}));
   }
 
+  async function fetchExportRows(){
+    const[cards,customers,walletRegs]=await Promise.all([
+      supaGet("loyalty_cards","?select=id,customer_id,program_id,sellos,puntos,created_at"),
+      supaGet("loyalty_customers","?select=id,nombre,email,telefono,fecha_nacimiento,created_at"),
+      supaGet("wallet_registrations","?select=serial_number")
+    ]);
+    const custMap=Object.fromEntries(customers.map(c=>[c.id,c]));
+    const progMap=Object.fromEntries(progs.map(p=>[p.id,p]));
+    const walletSet=new Set(walletRegs.map(r=>r.serial_number));
+    return cards.map(card=>{
+      const c=custMap[card.customer_id]||{};
+      const p=progMap[card.program_id]||{};
+      return{
+        Nombre:c.nombre||"",
+        Email:c.email||"",
+        Teléfono:c.telefono||"",
+        "Fecha Nacimiento":c.fecha_nacimiento||"",
+        Programa:p.nombre||"",
+        Tipo:p.tipo==="sellos"?"Sellos":"Puntos",
+        Sellos:p.tipo==="sellos"?card.sellos||0:"",
+        Puntos:p.tipo==="puntos"?card.puntos||0:"",
+        "En Apple Wallet":walletSet.has(card.id)?"Sí":"No",
+        "Fecha Registro":card.created_at?card.created_at.split("T")[0]:""
+      };
+    });
+  }
+
+  async function exportarCSV(){
+    setExporting(true);
+    try{
+      const rows=await fetchExportRows();
+      const cols=Object.keys(rows[0]||{});
+      const csv=[cols.join(","),...rows.map(r=>cols.map(c=>`"${String(r[c]||"").replace(/"/g,'""')}"`).join(","))].join("\n");
+      const blob=new Blob(["﻿"+csv],{type:"text/csv;charset=utf-8;"});
+      const url=URL.createObjectURL(blob);
+      const a=document.createElement("a");a.href=url;a.download="clientes-fidelizacion.csv";a.click();
+      setTimeout(()=>URL.revokeObjectURL(url),5000);
+    }catch(e){alert("Error al exportar: "+e.message);}
+    setExporting(false);
+  }
+
+  async function exportarExcel(){
+    setExporting(true);
+    try{
+      const rows=await fetchExportRows();
+      const cols=Object.keys(rows[0]||{});
+      const esc=v=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+      const headerRow='<Row>'+cols.map(c=>`<Cell><Data ss:Type="String">${esc(c)}</Data></Cell>`).join('')+'</Row>';
+      const dataRows=rows.map(row=>'<Row>'+cols.map(c=>{
+        const v=row[c];
+        const t=typeof v==='number'?'Number':'String';
+        return`<Cell><Data ss:Type="${t}">${esc(v)}</Data></Cell>`;
+      }).join('')+'</Row>').join('');
+      const xml=`<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="Clientes"><Table>${headerRow}${dataRows}</Table></Worksheet></Workbook>`;
+      const blob=new Blob([xml],{type:"application/vnd.ms-excel;charset=utf-8"});
+      const url=URL.createObjectURL(blob);
+      const a=document.createElement("a");a.href=url;a.download="clientes-fidelizacion.xls";a.click();
+      setTimeout(()=>URL.revokeObjectURL(url),5000);
+    }catch(e){alert("Error al exportar: "+e.message);}
+    setExporting(false);
+  }
+
   return<div>
-    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20}}>
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20,flexWrap:"wrap",gap:8}}>
       <div style={{fontFamily:"'Bebas Neue'",fontSize:20,color:ACC,letterSpacing:1}}>PROGRAMAS DE FIDELIZACIÓN</div>
-      <Btn onClick={()=>setModalProg({nombre:"",tipo:"sellos",config:{sellos_max:10,puntos_por_peso:1},activo:true,sucursales:[]})}>+ Nuevo Programa</Btn>
+      <div style={{display:"flex",gap:8}}>
+        <Btn s="sm" v="ghost" xtra={{color:GRN,borderColor:GRN}} onClick={exportarExcel} disabled={exporting}>{exporting?"Exportando...":"📊 Excel"}</Btn>
+        <Btn s="sm" v="ghost" xtra={{color:MUT,borderColor:MUT}} onClick={exportarCSV} disabled={exporting}>{exporting?"Exportando...":"📄 CSV"}</Btn>
+        <Btn onClick={()=>setModalProg({nombre:"",tipo:"sellos",config:{sellos_max:10,puntos_por_peso:1},activo:true,sucursales:[]})}>+ Nuevo Programa</Btn>
+      </div>
     </div>
     {err&&<div style={{background:RED+"18",color:RED,padding:"8px 12px",borderRadius:8,marginBottom:12,fontSize:12}}>{err}</div>}
     {loading?<div style={{color:MUT,fontSize:13}}>Cargando...</div>
@@ -6548,10 +6616,13 @@ function GiftCardAdmin({sucs}){
   const [gcDesign,setGcDesign]=useState({});
   const [designSaving,setDesignSaving]=useState(false);
   const [designMsg,setDesignMsg]=useState(null);
+  const [birthdayMsg,setBirthdayMsg]=useState("¡Feliz cumpleaños! Celebralo en BORGERS con tus amigos y Borgers invita al cumpleañero!!!! 🍔");
+  const [birthdayMsgSaved,setBirthdayMsgSaved]=useState(false);
 
   useEffect(()=>{
     loadCards();
     supaGet("global_config","?key=eq.giftcard_design").then(([r])=>{if(r)setGcDesign(r.value||{});}).catch(()=>{});
+    supaGet("global_config","?key=eq.birthday_message").then(([r])=>{if(r&&r.value)setBirthdayMsg(r.value);}).catch(()=>{});
   },[]);
 
   async function saveGcDesign(){
@@ -6562,6 +6633,14 @@ function GiftCardAdmin({sucs}){
     }catch(e){setDesignMsg({t:"err",s:e.message});}
     setDesignSaving(false);
   }
+  async function saveBirthdayMsg(){
+    try{
+      const rows=await supaGet("global_config","?key=eq.birthday_message");
+      if(rows.length)await supaPatch("global_config","?key=eq.birthday_message",{value:birthdayMsg});
+      else await supaPost("global_config",{key:"birthday_message",value:birthdayMsg});
+      setBirthdayMsgSaved(true);setTimeout(()=>setBirthdayMsgSaved(false),2000);
+    }catch(e){alert(e.message);}
+  }
 
   async function loadCards(){
     setLoading(true);
@@ -6571,12 +6650,12 @@ function GiftCardAdmin({sucs}){
   }
   async function createCard(){
     setErr("");
-    const{monto,nombre,telefono,dias}=modal;
+    const{monto,nombre,telefono,fecha_nacimiento,dias}=modal;
     if(!monto||isNaN(monto)||parseFloat(monto)<=0){setErr("Monto inválido");return;}
     const code=genToken(8).toUpperCase();
     const expires=dias&&parseInt(dias)>0?new Date(Date.now()+parseInt(dias)*86400000).toISOString().split("T")[0]:null;
     try{
-      const[c]=await supaPost("gift_cards",{code,amount:parseFloat(monto),balance:parseFloat(monto),sold_to_name:nombre||null,sold_to_phone:telefono||null,status:"active",expires_at:expires});
+      const[c]=await supaPost("gift_cards",{code,amount:parseFloat(monto),balance:parseFloat(monto),sold_to_name:nombre||null,sold_to_phone:telefono||null,fecha_nacimiento:fecha_nacimiento||null,status:"active",expires_at:expires});
       setCards(p=>[c,...p]);setModal(null);setShareCard(c);
     }catch(e){setErr(e.message);}
   }
@@ -6620,9 +6699,16 @@ function GiftCardAdmin({sucs}){
       <Btn s="sm" xtra={{marginTop:4}} onClick={saveGcDesign} disabled={designSaving}>{designSaving?"Guardando...":"Guardar diseño"}</Btn>
     </Card>
 
+    <Card xtra={{marginBottom:20}}>
+      <div style={{fontFamily:"'Bebas Neue'",fontSize:16,color:ACC,letterSpacing:1,marginBottom:14}}>🎂 MENSAJE DE CUMPLEAÑOS</div>
+      <div style={{fontSize:11,color:MUT,marginBottom:6}}>Se envía automáticamente cada día a las 9:00 AM a quienes cumplen años.</div>
+      <textarea value={birthdayMsg} onChange={e=>setBirthdayMsg(e.target.value)} rows={3} style={{width:"100%",fontSize:13,marginBottom:8,resize:"vertical"}}/>
+      <Btn s="sm" onClick={saveBirthdayMsg}>{birthdayMsgSaved?"✓ Guardado":"Guardar mensaje"}</Btn>
+    </Card>
+
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20,flexWrap:"wrap",gap:10}}>
       <div style={{fontFamily:"'Bebas Neue'",fontSize:20,color:ACC,letterSpacing:1}}>GIFT CARDS</div>
-      <Btn onClick={()=>setModal({monto:"",nombre:"",telefono:"",dias:"365"})}>+ Nueva Gift Card</Btn>
+      <Btn onClick={()=>setModal({monto:"",nombre:"",telefono:"",fecha_nacimiento:"",dias:"365"})}>+ Nueva Gift Card</Btn>
     </div>
     {err&&<div style={{background:RED+"18",color:RED,padding:"8px 12px",borderRadius:8,marginBottom:12,fontSize:12}}>{err}</div>}
     <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar por código, nombre o teléfono..." style={{width:"100%",marginBottom:16}}/>
@@ -6662,6 +6748,10 @@ function GiftCardAdmin({sucs}){
         <label style={{display:"block",marginBottom:12}}>
           <div style={{fontSize:11,color:MUT,marginBottom:4}}>TELÉFONO (opcional)</div>
           <input value={modal.telefono} onChange={e=>setModal(p=>({...p,telefono:e.target.value}))} style={{width:"100%"}} type="tel"/>
+        </label>
+        <label style={{display:"block",marginBottom:12}}>
+          <div style={{fontSize:11,color:MUT,marginBottom:4}}>FECHA DE NACIMIENTO (para notificación de cumpleaños)</div>
+          <input type="date" value={modal.fecha_nacimiento} onChange={e=>setModal(p=>({...p,fecha_nacimiento:e.target.value}))} style={{width:"100%"}}/>
         </label>
         <label style={{display:"block",marginBottom:16}}>
           <div style={{fontSize:11,color:MUT,marginBottom:4}}>VALIDEZ (días desde hoy)</div>
@@ -6867,14 +6957,12 @@ function FidelizacionScanner({userActivo,sucs}){
     const uso=parseFloat(gcMonto);
     if(uso<=0||uso>parseFloat(gcData.balance)){setMsg({t:"err",s:"Monto inválido o mayor al saldo."});return;}
     setLoading(true);
-    const nuevoSaldo=parseFloat(gcData.balance)-uso;
-    const nuevoStatus=nuevoSaldo<=0?"used":"active";
     try{
-      await supaPatch("gift_cards","?id=eq."+gcData.id,{balance:nuevoSaldo,status:nuevoStatus});
-      await supaPost("gift_card_transactions",{gift_card_id:gcData.id,tipo:"uso",monto:uso,descripcion:"Pago en sucursal",staff_id:userActivo?.id||null});
-      setGcData(p=>({...p,balance:nuevoSaldo,status:nuevoStatus}));
-      setMsg({t:"ok",s:"✅ Cobrado $"+uso.toFixed(2)+". Saldo restante: $"+nuevoSaldo.toFixed(2)});setGcMonto("");
-      fetch("/api/wallet-apple-push",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({serialNumber:"gc-"+gcData.id})}).catch(()=>{});
+      const r=await fetch("/api/gift-card-cobro",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:gcData.code,monto:uso,staffId:userActivo?.id||null})});
+      const d=await r.json();
+      if(!r.ok)throw new Error(d.error||"Error al cobrar");
+      setGcData(p=>({...p,balance:d.balance,status:d.status}));
+      setMsg({t:"ok",s:"✅ Cobrado $"+uso.toFixed(2)+". Saldo restante: $"+parseFloat(d.balance).toFixed(2)});setGcMonto("");
     }catch(e){setMsg({t:"err",s:e.message});}
     setLoading(false);
   }
@@ -6977,7 +7065,7 @@ function FidelizacionScanner({userActivo,sucs}){
       </Card>}
     </>}
 
-    {gcTab==="clientes"&&<FidelizacionClientes/>}
+    {gcTab==="clientes"&&<FidelizacionClientes userActivo={userActivo}/>}
 
     {/* Modal: monto de consumo antes de sellar */}
     {consumoModal&&<div style={{position:"fixed",inset:0,background:"#000C",zIndex:2000,display:"flex",alignItems:"center",justifyContent:"center",padding:20}}>
@@ -7020,7 +7108,7 @@ function FidelizacionScanner({userActivo,sucs}){
   </div>;
 }
 // ── FidelizacionClientes (CRM: registro de clientes con tarjetas e historial) ──
-function FidelizacionClientes(){
+function FidelizacionClientes({userActivo}){
   const [clientes,setClientes]=useState([]);
   const [progs,setProgs]=useState([]);
   const [search,setSearch]=useState("");
@@ -7034,6 +7122,11 @@ function FidelizacionClientes(){
   const [editForm,setEditForm]=useState({});
   const [saving,setSaving]=useState(false);
   const [msg,setMsg]=useState(null);
+  const [copiedCardLink,setCopiedCardLink]=useState(null);
+  const [sendingEmails,setSendingEmails]=useState(false);
+  const [emailResult,setEmailResult]=useState(null);
+  const [previewEmail,setPreviewEmail]=useState("");
+  const [showEmailPanel,setShowEmailPanel]=useState(false);
 
   useEffect(()=>{
     Promise.all([
@@ -7059,6 +7152,17 @@ function FidelizacionClientes(){
     setLoadingDetail(false);
   }
 
+  async function enviarEmailsMigracion(preview){
+    setSendingEmails(true);setEmailResult(null);
+    try{
+      const body=preview?{preview_email:previewEmail}:{};
+      const r=await fetch("/api/send-migration-emails",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+      const d=await r.json();
+      setEmailResult(d);
+    }catch(e){setEmailResult({error:e.message});}
+    setSendingEmails(false);
+  }
+
   async function guardarCliente(){
     setSaving(true);setMsg(null);
     try{
@@ -7082,7 +7186,7 @@ function FidelizacionClientes(){
         <div style={{fontWeight:700,fontSize:18}}>{selCliente.nombre}</div>
         <div style={{fontSize:12,color:MUT}}>{selCliente.email||""}{selCliente.email&&selCliente.telefono?" · ":""}{selCliente.telefono||""}</div>
       </div>
-      <Btn s="sm" v="ghost" xtra={{marginLeft:"auto"}} onClick={()=>setEditModal(true)}>✏️ Editar</Btn>
+      {["superadmin","admin_suc"].includes(userActivo?.rol)&&<Btn s="sm" v="ghost" xtra={{marginLeft:"auto"}} onClick={()=>setEditModal(true)}>✏️ Editar</Btn>}
     </div>
 
     {msg&&msgBar(msg)}
@@ -7135,6 +7239,24 @@ function FidelizacionClientes(){
             <div style={{fontSize:11,color:MUT}}>{card.sellos||0}/{max} sellos</div>
           </>}
           {prog?.tipo==="puntos"&&<div style={{fontSize:20,fontWeight:700,color:ACC}}>{card.puntos||0}<span style={{fontSize:11,color:MUT,marginLeft:4}}>puntos</span></div>}
+          {userActivo?.rol==="superadmin"&&selCliente?.token&&(()=>{
+            const link=APP_URL+"/c/"+selCliente.token;
+            const prog2=progs.find(p=>p.id===card.program_id);
+            const sellos2=prog2?.tipo==="sellos"?card.sellos||0:null;
+            const sellosTexto=sellos2===1?"1 sello":`${sellos2} sellos`;
+            const primerNombre=(selCliente.nombre||"").split(" ")[0];
+            const tel=(selCliente.telefono||"").replace(/\D/g,"");
+            const msg=`Hola ${primerNombre} 👋\n\nTe informamos que hemos migrado nuestro sistema de tarjetas de fidelización a una nueva plataforma para brindarte un mejor servicio.\n\n🎟 Tus *${sellosTexto}* están guardados y no se pierden.\n\nPara continuar acumulando, solo debes:\n1. Eliminar tu tarjeta anterior de tu wallet\n2. Agregar tu nueva tarjeta aquí 👇\n${link}\n\n¡Gracias por ser parte de la familia BORGERS! 🍔`;
+            const waUrl=tel?`https://wa.me/${tel}?text=${encodeURIComponent(msg)}`:`https://wa.me/?text=${encodeURIComponent(msg)}`;
+            const enviado=card.whatsapp_enviado||0;
+            return<div style={{marginTop:8,display:"flex",gap:6,flexDirection:"column"}}>
+              {enviado>0&&<div style={{fontSize:11,color:GRN,textAlign:"center",padding:"3px 0"}}>✅ Enviado {enviado} {enviado===1?"vez":"veces"} por WhatsApp</div>}
+              <div style={{display:"flex",gap:6}}>
+                <button onClick={()=>{navigator.clipboard.writeText(link).then(()=>{setCopiedCardLink(card.id);setTimeout(()=>setCopiedCardLink(null),2000);}).catch(()=>{});}} style={{flex:1,background:copiedCardLink===card.id?GRN+"22":"transparent",color:copiedCardLink===card.id?GRN:BLU,border:"1px solid "+(copiedCardLink===card.id?GRN:BLU),borderRadius:6,fontSize:11,padding:"5px 8px",cursor:"pointer"}}>{copiedCardLink===card.id?"✅ Copiado":"🔗 Link"}</button>
+                <a href={waUrl} target="_blank" rel="noreferrer" onClick={async()=>{try{await supaPatch("loyalty_cards","?id=eq."+card.id,{whatsapp_enviado:(enviado+1)});setClienteCards(p=>p.map(c=>c.id===card.id?{...c,whatsapp_enviado:enviado+1}:c));}catch(e){}}} style={{flex:2,display:"flex",alignItems:"center",justifyContent:"center",gap:5,background:"#25D366",color:"#fff",borderRadius:6,fontSize:11,padding:"5px 8px",textDecoration:"none",fontWeight:600}}>📲 {enviado>0?"Reenviar":"Enviar"} por WhatsApp</a>
+              </div>
+            </div>;
+          })()}
         </div>;
       })}
     </Card>}
@@ -7193,6 +7315,31 @@ function FidelizacionClientes(){
   </div>;
 
   return<div style={{maxWidth:700}}>
+
+    {userActivo?.rol==="superadmin"&&<Card xtra={{marginBottom:16,padding:"14px 20px"}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+        <div>
+          <div style={{fontWeight:600,fontSize:13}}>📧 Envío de emails — Migración de tarjetas</div>
+          <div style={{fontSize:11,color:MUT,marginTop:2}}>Notifica a los clientes importados de Devotio para que activen su nueva tarjeta</div>
+        </div>
+        <Btn s="sm" v="ghost" xtra={{color:ACC,borderColor:ACC}} onClick={()=>{setShowEmailPanel(p=>!p);setEmailResult(null);}}>{showEmailPanel?"Ocultar":"Configurar envío"}</Btn>
+      </div>
+      {showEmailPanel&&<div style={{marginTop:14,borderTop:b1(BRD),paddingTop:14}}>
+        {emailResult&&<div style={{background:emailResult.error||emailResult.failed>0?RED+"18":GRN+"18",color:emailResult.error||emailResult.failed>0?RED:GRN,padding:"10px 14px",borderRadius:8,marginBottom:12,fontSize:13}}>
+          {emailResult.error?`Error: ${emailResult.error}`:`✅ Enviados: ${emailResult.sent} / ${emailResult.total}${emailResult.failed>0?` · Fallidos: ${emailResult.failed}`:""}`}
+        </div>}
+        <div style={{fontSize:12,color:MUT,marginBottom:10,fontWeight:600}}>1. PRUEBA — envía solo a tu email primero</div>
+        <div style={{display:"flex",gap:8,marginBottom:16}}>
+          <input value={previewEmail} onChange={e=>setPreviewEmail(e.target.value)} placeholder="tu@email.com" style={{flex:1,fontSize:13}}/>
+          <Btn s="sm" onClick={()=>enviarEmailsMigracion(true)} disabled={sendingEmails||!previewEmail}>{sendingEmails?"Enviando...":"Enviar prueba"}</Btn>
+        </div>
+        <div style={{fontSize:12,color:MUT,marginBottom:10,fontWeight:600}}>2. ENVÍO MASIVO — a todos los clientes con email</div>
+        <Btn xtra={{width:"100%",background:RED,borderColor:RED}} onClick={()=>{if(confirm("¿Enviar el email de migración a todos los clientes? Esta acción no se puede deshacer."))enviarEmailsMigracion(false);}} disabled={sendingEmails}>
+          {sendingEmails?"Enviando emails...":"🚀 Enviar a todos los clientes"}
+        </Btn>
+      </div>}
+    </Card>}
+
     <div style={{display:"flex",gap:10,marginBottom:16,alignItems:"center"}}>
       <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar por nombre, email o teléfono..." style={{flex:1}}/>
       <div style={{fontSize:12,color:MUT,whiteSpace:"nowrap"}}>{filt.length} clientes</div>
@@ -7246,12 +7393,6 @@ function CustomerPortal({token}){
     ]).then(([t,r])=>{setTxns(t);setRewards(r);}).catch(()=>{});
   },[selCard?.id]);
 
-  const relDate=d=>{const diff=(Date.now()-new Date(d).getTime())/1000;if(diff<3600)return"hace "+Math.round(diff/60)+"m";if(diff<86400)return"hace "+Math.round(diff/3600)+"h";if(diff<604800)return"hace "+Math.round(diff/86400)+" días";return new Date(d).toLocaleDateString("es-EC",{day:"2-digit",month:"short"});};
-  const txnIcon=t=>t==="sello"?"🍔":t==="puntos"?"⭐":t==="canje"?"🎁":"💳";
-
-  if(loading)return<div style={{minHeight:"100vh",background:BG,display:"flex",alignItems:"center",justifyContent:"center",flexDirection:"column",gap:16}}><style>{globalCss}</style><div style={{fontFamily:"'Bebas Neue'",fontSize:52,color:ACC,letterSpacing:6}}>BORGERS</div><div style={{color:MUT,fontSize:13,letterSpacing:1}}>Cargando tu tarjeta...</div></div>;
-  if(err)return<div style={{minHeight:"100vh",background:BG,display:"flex",alignItems:"center",justifyContent:"center",padding:20}}><style>{globalCss}</style><div style={{textAlign:"center"}}><div style={{fontFamily:"'Bebas Neue'",fontSize:52,color:ACC,letterSpacing:6,marginBottom:20}}>BORGERS</div><div style={{color:RED,fontSize:14}}>{err}</div></div></div>;
-
   const prog=progs.find(p=>selCard?.program_id===p.id);
 
   async function getGoogleWalletUrl(){
@@ -7265,6 +7406,12 @@ function CustomerPortal({token}){
     setGwLoading(false);
   }
   useEffect(()=>{if(selCard&&customer&&prog)getGoogleWalletUrl();},[selCard?.id]);
+
+  const relDate=d=>{const diff=(Date.now()-new Date(d).getTime())/1000;if(diff<3600)return"hace "+Math.round(diff/60)+"m";if(diff<86400)return"hace "+Math.round(diff/3600)+"h";if(diff<604800)return"hace "+Math.round(diff/86400)+" días";return new Date(d).toLocaleDateString("es-EC",{day:"2-digit",month:"short"});};
+  const txnIcon=t=>t==="sello"?"🍔":t==="puntos"?"⭐":t==="canje"?"🎁":"💳";
+
+  if(loading)return<div style={{minHeight:"100vh",background:BG,display:"flex",alignItems:"center",justifyContent:"center",flexDirection:"column",gap:16}}><style>{globalCss}</style><div style={{fontFamily:"'Bebas Neue'",fontSize:52,color:ACC,letterSpacing:6}}>BORGERS</div><div style={{color:MUT,fontSize:13,letterSpacing:1}}>Cargando tu tarjeta...</div></div>;
+  if(err)return<div style={{minHeight:"100vh",background:BG,display:"flex",alignItems:"center",justifyContent:"center",padding:20}}><style>{globalCss}</style><div style={{textAlign:"center"}}><div style={{fontFamily:"'Bebas Neue'",fontSize:52,color:ACC,letterSpacing:6,marginBottom:20}}>BORGERS</div><div style={{color:RED,fontSize:14}}>{err}</div></div></div>;
 
   async function addToAppleWallet(){
     if(!selCard||!customer||!prog)return;

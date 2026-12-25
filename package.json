@@ -15,9 +15,11 @@
     "jsqr": "^1.4.0",
     "jszip": "^3.10.2",
     "node-forge": "^1.4.4",
+    "nodemailer": "^10.6.7",
     "react": "^19.2.5",
     "react-dom": "^19.2.5",
-    "sharp": "^0.35.6"
+    "sharp": "^0.35.6",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@babel/parser": "^7.29.3",

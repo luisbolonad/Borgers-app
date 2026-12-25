@@ -42,6 +42,17 @@ async function ensureClass(tok, program) {
   });
   if (chk.ok) {
     console.log("[wallet-google] class exists:", classId);
+    // PATCH logo to ensure it uses Vercel URL
+    await fetch(`${base}/${encodeURIComponent(classId)}`, {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        programLogo: {
+          sourceUri: { uri: "https://borgers-app.vercel.app/borgers-logo-square.png" },
+          contentDescription: { defaultValue: { language: "es-EC", value: "BORGERS" } }
+        }
+      })
+    }).catch(() => {});
     return classId;
   }
   console.log("[wallet-google] creating class:", classId, "GET status:", chk.status);
@@ -53,7 +64,7 @@ async function ensureClass(tok, program) {
       issuerName: "BORGERS",
       programName: program.nombre,
       programLogo: {
-        sourceUri: { uri: `${APP_URL}/logo192.png` },
+        sourceUri: { uri: "https://borgers-app.vercel.app/borgers-logo-square.png" },
         contentDescription: { defaultValue: { language: "es-EC", value: "BORGERS" } }
       },
       reviewStatus: "UNDER_REVIEW",
@@ -86,13 +97,18 @@ module.exports = async function handler(req, res) {
       const accessToken = await getAccessToken();
       await ensureClass(accessToken, program);
 
-      const objectId = `${ISSUER_ID}.borgers_card_${card.id}`;
+      const objectId = `${ISSUER_ID}.borgers_card2_${card.id}`;
       const classId = `${ISSUER_ID}.borgers_prog_${program.id}`;
       const pts = program.tipo === "puntos" ? Math.floor(card.puntos || 0) : (card.sellos || 0);
+      const LOGO_URL = "https://borgers-app.vercel.app/borgers-logo-square.png";
 
       const loyaltyObject = {
         id: objectId, classId, state: "ACTIVE",
         loyaltyPoints: { label: program.tipo === "puntos" ? "Puntos" : "Sellos", balance: { int: pts } },
+        programLogo: {
+          sourceUri: { uri: LOGO_URL },
+          contentDescription: { defaultValue: { language: "es", value: "BORGERS" } }
+        },
         textModulesData: [
           { header: "Cliente", body: customer.nombre || "Cliente BORGERS", id: "nombre" },
           { header: "Programa", body: program.nombre, id: "programa" }

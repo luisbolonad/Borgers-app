@@ -134,7 +134,7 @@ async function fetchLocations() {
     return sucs.filter(s => s.lat && s.lng).map(s => ({
       latitude: parseFloat(s.lat),
       longitude: parseFloat(s.lng),
-      maxDistance: s.radio_metros || 200,
+      maxDistance: s.wallet_radio_metros || s.radio_metros || 200,
       relevantText: s.wallet_message || `¡Estás cerca de BORGERS ${s.nombre}! Muestra tu tarjeta.`
     }));
   } catch { return []; }
@@ -217,6 +217,12 @@ async function buildPass(card, customer, program) {
           label: "Promoción",
           value: program.promo_message || " ",
           ...(program.promo_message ? { changeMessage: "%@" } : {})
+        },
+        {
+          key: "notification",
+          label: "Notificación",
+          value: card.notification || " ",
+          ...(card.notification ? { changeMessage: "%@" } : {})
         },
         ...(pendingText ? [{
           key: "premios",

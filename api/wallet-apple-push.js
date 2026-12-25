@@ -106,13 +106,23 @@ module.exports = async function handler(req, res) {
   if (!regs.length) return res.json({ pushed: 0, debug: "sin_registro" });
 
   // Mark updated BEFORE push to avoid race condition
+  const updatedAt = new Date().toISOString();
   if (serialNumber) {
     const patchRes = await fetch(`${SUPA_URL}/rest/v1/wallet_registrations?serial_number=eq.${serialNumber}`, {
       method: "PATCH",
       headers: { ...H, "Content-Type": "application/json" },
-      body: JSON.stringify({ updated_at: new Date().toISOString() })
+      body: JSON.stringify({ updated_at: updatedAt })
     });
     console.log("[push] updated_at PATCH status:", patchRes.status);
+  } else {
+    // Mass push: mark ALL registrations as updated so list endpoint returns them
+    const serialNumbers = [...new Set(regs.map(r => r.serial_number))];
+    await fetch(`${SUPA_URL}/rest/v1/wallet_registrations?serial_number=in.(${serialNumbers.join(",")})`, {
+      method: "PATCH",
+      headers: { ...H, "Content-Type": "application/json", Prefer: "return=minimal" },
+      body: JSON.stringify({ updated_at: updatedAt })
+    });
+    console.log("[push] mass updated_at for", serialNumbers.length, "passes");
   }
 
   // Get push tokens
