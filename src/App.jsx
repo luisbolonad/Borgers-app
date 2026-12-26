@@ -217,6 +217,7 @@ const globalCss="@import url('https://fonts.googleapis.com/css2?family=Bebas+Neu
 +"th{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:"+MUT+";padding:8px 12px;text-align:left;border-bottom:1px solid "+BRD+"}"
 +"td{padding:10px 12px;font-size:13px;border-bottom:1px solid "+FNT+"}"
 +"tr:hover td{background:"+SRF+"}"
++".barra-lateral{height:100vh;height:100dvh}"
 +".tag{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:600}";
 // ── SheetJS loader ──────────────────────────────────────────────────────────
 function useSheetJS(){
@@ -594,12 +595,14 @@ if(!userActivo) return <Login onLogin={loginUser}/>;
 // Onboarding gate — personal sin onboarding completado
 if(userActivo.rol==="personal"&&!userActivo.onboarding_completo)
   return <Onboarding userActivo={userActivo} onComplete={u=>{loginUser(u);setUsers(p=>p.map(x=>x.id===u.id?u:x));}}/>;
+const rolNombre={superadmin:"Superadmin",admin_suc:"Admin",staff_suc:"Staff",caja_eventos:"Caja Eventos",personal:"Personal",kiosko:"Kiosko"}[userActivo.rol]||"Producción";
+const rolCompleto=["admin_suc","staff_suc","caja_eventos","personal","kiosko"].includes(userActivo.rol)&&userActivo.sucursal?rolNombre+" · "+userActivo.sucursal:rolNombre;
 return <>
 <style>{globalCss}</style>
 {userActivo&&<Watermark nombre={userActivo.nombre}/>}
 <div style={{display:"flex",minHeight:"100vh"}}>
 {/* Menú lateral */}
-<div style={{width:menuAbierto?220:56,background:SRF,borderRight:b1(BRD),display:"flex",flexDirection:"column",position:"fixed",height:"100vh",zIndex:100,transition:"width 0.2s ease",overflow:"hidden"}}>
+<div className="barra-lateral" style={{width:menuAbierto?220:56,background:SRF,borderRight:b1(BRD),display:"flex",flexDirection:"column",position:"fixed",top:0,left:0,paddingBottom:"env(safe-area-inset-bottom)",zIndex:100,transition:"width 0.2s ease",overflow:"hidden"}}>
 <div style={{padding:"16px 12px",borderBottom:b1(BRD),display:"flex",alignItems:"center",justifyContent:menuAbierto?"space-between":"center"}}>
 {menuAbierto&&<div>
 <div style={{fontFamily:"'Bebas Neue'",fontSize:36,color:ACC,letterSpacing:3,lineHeight:1}}>BORGERS</div>
@@ -623,22 +626,21 @@ return <>
   </button>;
 })}
 </nav>
-</div>
-{/* ── Usuario top-right ── */}
-<div style={{position:"fixed",top:12,right:16,zIndex:200,display:"flex",alignItems:"center",gap:10,background:SRF,border:b1(BRD),borderRadius:24,padding:"6px 14px 6px 10px",boxShadow:"0 2px 12px #00000055"}}>
-  <div style={{width:30,height:30,borderRadius:"50%",background:ACC+"22",border:b1(ACC+"44"),display:"flex",alignItems:"center",justifyContent:"center",fontSize:14,flexShrink:0}}>
+{/* ── Usuario: al pie de la barra ── */}
+<div style={{borderTop:b1(BRD),padding:menuAbierto?"12px":"10px 3px",display:"flex",flexDirection:menuAbierto?"row":"column",alignItems:"center",gap:menuAbierto?10:6,flexShrink:0}}>
+  <button onClick={()=>setMenuAbierto(p=>!p)} title={userActivo.nombre+" · "+rolCompleto} style={{width:30,height:30,borderRadius:"50%",background:ACC+"22",border:b1(ACC+"44"),color:TXT,padding:0,display:"flex",alignItems:"center",justifyContent:"center",fontSize:14,flexShrink:0}}>
     {userActivo.nombre.charAt(0).toUpperCase()}
+  </button>
+  <div style={{lineHeight:1.3,minWidth:0,...(menuAbierto?{flex:1}:{width:"100%",textAlign:"center"})}}>
+    <div style={{fontSize:menuAbierto?12:10,fontWeight:600,color:TXT,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{userActivo.nombre}</div>
+    <div style={{fontSize:menuAbierto?10:9,color:MUT}}>{menuAbierto?rolCompleto:rolNombre}</div>
   </div>
-  <div style={{lineHeight:1.3}}>
-    <div style={{fontSize:12,fontWeight:600,color:TXT,whiteSpace:"nowrap"}}>{userActivo.nombre}</div>
-    <div style={{fontSize:10,color:MUT,whiteSpace:"nowrap"}}>{userActivo.rol==="superadmin"?"Superadmin":userActivo.rol==="admin_suc"?"Admin · "+userActivo.sucursal:userActivo.rol==="staff_suc"?"Staff · "+userActivo.sucursal:userActivo.rol==="caja_eventos"?"Caja Eventos · "+(userActivo.sucursal||""):userActivo.rol==="personal"?"Personal · "+(userActivo.sucursal||""):userActivo.rol==="kiosko"?"Kiosko · "+(userActivo.sucursal||""):"Producción"}</div>
-  </div>
-  <button onClick={()=>{logoutUser();setTab("inicio");}} title="Cerrar sesión" style={{background:RED+"18",border:b1(RED+"44"),color:RED,cursor:"pointer",fontSize:11,fontWeight:600,borderRadius:12,padding:"4px 10px",whiteSpace:"nowrap",flexShrink:0}}>
+  <button onClick={()=>{logoutUser();setTab("inicio");}} title="Cerrar sesión" style={{background:RED+"18",border:b1(RED+"44"),color:RED,cursor:"pointer",fontSize:11,fontWeight:600,borderRadius:12,padding:menuAbierto?"4px 10px":"5px 8px",whiteSpace:"nowrap",flexShrink:0}}>
     Salir
   </button>
 </div>
-{/* El espacio de arriba deja libre el recuadro fijo del usuario */}
-<div style={{marginLeft:menuAbierto?220:56,flex:1,padding:"72px 28px 28px",minWidth:0,transition:"margin-left 0.2s ease"}}>
+</div>
+<div style={{marginLeft:menuAbierto?220:56,flex:1,padding:28,minWidth:0,transition:"margin-left 0.2s ease"}}>
 {notifStatus!=="unsupported"&&notifStatus!=="denied"&&!notifActivadaParaUsuario&&<div style={{background:ACC+"18",border:"1px solid "+ACC+"44",borderRadius:10,padding:"10px 16px",marginBottom:20,display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,flexWrap:"wrap"}}>
   <div style={{fontSize:13,color:TXT}}>🔔 <strong>Activa las notificaciones</strong> para recibir avisos de tus actividades</div>
   <button onClick={activarNotificaciones} style={{background:ACC,color:"#000",border:"none",borderRadius:8,padding:"7px 18px",fontWeight:700,fontSize:13,cursor:"pointer",whiteSpace:"nowrap"}}>Activar ahora</button>
