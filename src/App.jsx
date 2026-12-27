@@ -472,7 +472,8 @@ function loginUser(u){setUserActivo(u);try{localStorage.setItem("borgers_user",J
 function logoutUser(){setUserActivo(null);try{localStorage.removeItem("borgers_user");}catch{}}
 const[notifStatus,setNotifStatus]=useState(()=>"Notification" in window?Notification.permission:"unsupported");
 // true cuando este usuario ya registró su token en este dispositivo
-const notifActivadaParaUsuario=userActivo?localStorage.getItem("borgers_ntf2_"+userActivo.id)==="true":false;
+const[notifSinRegistro,setNotifSinRegistro]=useState(null); // id del usuario cuyo celular dejó de estar registrado
+const notifActivadaParaUsuario=userActivo?localStorage.getItem("borgers_ntf2_"+userActivo.id)==="true"&&notifSinRegistro!==userActivo.id:false;
 async function activarNotificaciones(){
   const token=await requestNotificationPermission();
   if(!token){setNotifStatus(Notification.permission);return;}
@@ -484,9 +485,26 @@ async function activarNotificaciones(){
   }).catch(()=>null);
   if(r&&r.ok){
     setNotifStatus("granted");
+    setNotifSinRegistro(null);
     try{localStorage.setItem("borgers_ntf2_"+userActivo.id,"true");}catch{}
-  }
+  }else alert("No se pudieron activar las notificaciones. Revisa tu internet e intenta otra vez.");
 }
+// Al abrir la app, confirma que este celular siga registrado para este usuario.
+// Si el registro se perdió, cambió o pasó a otro usuario, vuelve a mostrar "Activar ahora".
+useEffect(()=>{
+  if(!userActivo||notifStatus!=="granted"||!notifActivadaParaUsuario)return;
+  let vigente=true;
+  (async()=>{
+    try{
+      const token=await getCurrentToken();
+      const uid=encodeURIComponent(String(userActivo.id));
+      // Si el celular no entrega su token, al menos comprueba que el usuario tenga alguno
+      const filas=await supaGet("push_tokens","?user_id=eq."+uid+(token?"&token=eq."+encodeURIComponent(token):"")+"&select=id&limit=1");
+      if(vigente&&Array.isArray(filas)&&!filas.length)setNotifSinRegistro(userActivo.id);
+    }catch{} // sin internet: no se cambia nada
+  })();
+  return()=>{vigente=false;};
+},[userActivo?.id,notifStatus]);
 // Manejar notificaciones con la app abierta
 useEffect(()=>{
   if(!userActivo)return;
@@ -642,7 +660,7 @@ return <>
 </div>
 <div style={{marginLeft:menuAbierto?220:56,flex:1,padding:28,minWidth:0,transition:"margin-left 0.2s ease"}}>
 {notifStatus!=="unsupported"&&notifStatus!=="denied"&&!notifActivadaParaUsuario&&<div style={{background:ACC+"18",border:"1px solid "+ACC+"44",borderRadius:10,padding:"10px 16px",marginBottom:20,display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,flexWrap:"wrap"}}>
-  <div style={{fontSize:13,color:TXT}}>🔔 <strong>Activa las notificaciones</strong> para recibir avisos de tus actividades</div>
+  <div style={{fontSize:13,color:TXT}}>🔔 <strong>Activa las notificaciones</strong> para recibir los recordatorios de tu ingreso, tu salida y tus actividades</div>
   <button onClick={activarNotificaciones} style={{background:ACC,color:"#000",border:"none",borderRadius:8,padding:"7px 18px",fontWeight:700,fontSize:13,cursor:"pointer",whiteSpace:"nowrap"}}>Activar ahora</button>
 </div>}
 {notifStatus==="denied"&&<div style={{background:RED+"18",border:"1px solid "+RED+"44",borderRadius:10,padding:"10px 16px",marginBottom:20,fontSize:12,color:MUT}}>🔕 Notificaciones bloqueadas — actívalas en Configuración de tu celular</div>}

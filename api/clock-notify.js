@@ -10,6 +10,31 @@ async function supaGet(table, query) {
   return r.json();
 }
 
+async function supaDelete(table, query) {
+  await fetch(`${SUPA_URL}/rest/v1/${table}${query}`, {
+    method: "DELETE",
+    headers: { "apikey": SUPA_KEY, "Authorization": `Bearer ${SUPA_KEY}` }
+  });
+}
+
+// Envía a todos los celulares de un empleado y devuelve cuántos lo recibieron
+async function enviar(accessToken, projectId, tokens, titulo, texto, errores) {
+  let ok = 0;
+  for (const { token } of tokens) {
+    try {
+      const r = await sendFCM(accessToken, projectId, token, titulo, texto);
+      if (r.name) { ok++; continue; }
+      const codigo = r.error?.details?.find(d => d.errorCode)?.errorCode || r.error?.status || "DESCONOCIDO";
+      errores.push(codigo);
+      // El celular ya no existe para Firebase: se borra para que la app vuelva a pedir activarlo
+      if (codigo === "UNREGISTERED") await supaDelete("push_tokens", `?token=eq.${encodeURIComponent(token)}`);
+    } catch (e) {
+      errores.push(e.message);
+    }
+  }
+  return ok;
+}
+
 module.exports = async function handler(req, res) {
   if (req.headers["x-cron-secret"] !== process.env.CRON_SECRET) {
     return res.status(401).json({ error: "Unauthorized" });
@@ -34,8 +59,12 @@ module.exports = async function handler(req, res) {
 
     const sa = getServiceAccount();
     const accessToken = await getAccessToken(sa);
+    if (!accessToken) throw new Error("Firebase no entregó acceso: revisar FIREBASE_SERVICE_ACCOUNT");
+    if (!Array.isArray(usuarios) || !Array.isArray(tokens)) throw new Error("Supabase no entregó usuarios o celulares");
 
     let sent = 0;
+    const errores = [];
+    const sinCelular = new Set(); // empleados que debían recibir aviso y no tienen notificaciones activas
     const notificados = new Set();
 
     for (const h of horarios) {
@@ -63,35 +92,34 @@ module.exports = async function handler(req, res) {
         const tieneSalida = empRecs.some(r => r.tipo === "salida");
 
         const empTokens = tokens.filter(t => String(t.user_id) === String(emp.id));
-        if (!empTokens.length) continue;
-
         // Notificación entrada: 15 min después si no marcó
-        if (!tieneEntrada && ahoraMins >= entradaMins + 15 && ahoraMins <= entradaMins + 20) {
-          for (const { token } of empTokens) {
-            await sendFCM(accessToken, sa.project_id, token,
-              "⚠️ No registraste tu entrada",
-              `Debías ingresar a las ${h.hora_entrada.slice(0,5)}. El no registro puede generar multas o sanciones.`
-            ).catch(() => {});
-          }
-          notificados.add(key + "_entrada");
-          sent++;
-        }
-
+        const avisarEntrada = !tieneEntrada && ahoraMins >= entradaMins + 15 && ahoraMins <= entradaMins + 20;
         // Recordatorio salida: 15 min antes de la hora de salida
-        if (!tieneSalida && ahoraMins >= salidaMins - 15 && ahoraMins <= salidaMins - 10) {
-          for (const { token } of empTokens) {
-            await sendFCM(accessToken, sa.project_id, token,
-              "🔔 Recuerda marcar tu salida",
-              `Tu hora de salida es a las ${h.hora_salida.slice(0,5)}. Recuerda registrarla en el app.`
-            ).catch(() => {});
-          }
+        const avisarSalida = !tieneSalida && ahoraMins >= salidaMins - 15 && ahoraMins <= salidaMins - 10;
+        if (!avisarEntrada && !avisarSalida) continue;
+        if (!empTokens.length) { sinCelular.add(emp.id); continue; }
+
+        if (avisarEntrada) {
+          if (await enviar(accessToken, sa.project_id, empTokens,
+            "⚠️ No registraste tu entrada",
+            `Debías ingresar a las ${h.hora_entrada.slice(0,5)}. El no registro puede generar multas o sanciones.`,
+            errores)) sent++;
+          notificados.add(key + "_entrada");
+        }
+        if (avisarSalida) {
+          if (await enviar(accessToken, sa.project_id, empTokens,
+            "🔔 Recuerda marcar tu salida",
+            `Tu hora de salida es a las ${h.hora_salida.slice(0,5)}. Recuerda registrarla en el app.`,
+            errores)) sent++;
           notificados.add(key + "_salida");
-          sent++;
         }
       }
     }
 
-    return res.json({ sent, hora_ec: `${now.getUTCHours()}:${String(now.getUTCMinutes()).padStart(2,"0")}` });
+    if (errores.length || sinCelular.size) {
+      console.log("[clock-notify]", JSON.stringify({ sent, errores, sinCelular: [...sinCelular] }));
+    }
+    return res.json({ sent, errores: errores.length, sin_celular: sinCelular.size, hora_ec: `${now.getUTCHours()}:${String(now.getUTCMinutes()).padStart(2,"0")}` });
   } catch (e) {
     return res.status(500).json({ error: e.message });
   }
