@@ -2,6 +2,7 @@ const crypto = require("crypto");
 const JSZip = require("jszip");
 const forge = require("node-forge");
 const sharp = require("sharp");
+const { fetchSucursales, appleRelevance, syncGoogleClassLocations } = require("./_sucursales");
 
 const PASS_TYPE_ID = process.env.APPLE_PASS_TYPE_ID || "pass.com.borgers.loyalty";
 const TEAM_ID = process.env.APPLE_TEAM_ID || "P8LZQGN8PP";
@@ -90,6 +91,7 @@ async function ensureGiftCardClass(tok, logoUrl) {
     headers: { Authorization: `Bearer ${tok}` }
   });
   if (chk.ok) {
+    await syncGoogleClassLocations(`${base}/${encodeURIComponent(classId)}`, tok, await chk.json().catch(() => ({})));
     // PATCH to keep logo up to date
     await fetch(`${base}/${encodeURIComponent(classId)}`, {
       method: "PATCH",
@@ -107,6 +109,7 @@ async function ensureGiftCardClass(tok, logoUrl) {
     const err = await cr.json().catch(() => ({}));
     throw new Error("GC class create failed: " + JSON.stringify(err));
   }
+  await syncGoogleClassLocations(`${base}/${encodeURIComponent(classId)}`, tok);
   return classId;
 }
 
@@ -155,7 +158,8 @@ async function buildAppleGiftCardPass(gc) {
     labelColor: `rgb(${parseInt(accentColor.slice(1,3),16)}, ${parseInt(accentColor.slice(3,5),16)}, ${parseInt(accentColor.slice(5,7),16)})`,
     webServiceURL: "https://borgers-app.vercel.app/wws",
     authenticationToken: gc.id,
-    ...(expiry ? { relevantDate: new Date(expiry + "T12:00:00").toISOString() } : {}),
+    // Sin relevantDate: Apple no lo admite en storeCard y podría limitar el aviso de cercanía a ese día
+    ...appleRelevance(await fetchSucursales(), s => `¡Estás cerca de BORGERS ${s.nombre}! Disfruta una buena Borgers con tu gift card.`),
     storeCard: {
       primaryFields: [
         { key: "balance", label: "Saldo disponible", value: `$${balance}`, changeMessage: "Tu saldo BORGERS es ahora %@" }

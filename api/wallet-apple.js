@@ -2,6 +2,7 @@ const crypto = require("crypto");
 const JSZip = require("jszip");
 const forge = require("node-forge");
 const sharp = require("sharp");
+const { fetchSucursales, appleRelevance } = require("./_sucursales");
 
 const imgCache = new Map();
 async function fetchImageBuf(url) {
@@ -124,22 +125,6 @@ function cleanPem(raw) {
   return blocks ? blocks.join("\n") : raw;
 }
 
-async function fetchLocations() {
-  try {
-    const r = await fetch(`${SUPA_URL}/rest/v1/sucursales?select=lat,lng,radio_metros,wallet_message,nombre&order=nombre`, {
-      headers: { apikey: SUPA_KEY, Authorization: `Bearer ${SUPA_KEY}` }
-    });
-    const sucs = await r.json();
-    if (!Array.isArray(sucs)) return [];
-    return sucs.filter(s => s.lat && s.lng).map(s => ({
-      latitude: parseFloat(s.lat),
-      longitude: parseFloat(s.lng),
-      maxDistance: s.wallet_radio_metros || s.radio_metros || 200,
-      relevantText: s.wallet_message || `¡Estás cerca de BORGERS ${s.nombre}! Muestra tu tarjeta.`
-    }));
-  } catch { return []; }
-}
-
 async function fetchRewards(programId) {
   try {
     const r = await fetch(`${SUPA_URL}/rest/v1/loyalty_rewards?program_id=eq.${programId}&activo=eq.true&select=id,nombre,costo,img_disponible,img_usada&order=costo`, {
@@ -158,8 +143,8 @@ async function buildPass(card, customer, program) {
 
   const isSellos = program.tipo === "sellos" && cfg.img_sello_lleno && cfg.img_sello_vacio;
 
-  const [locations, rewards, logoBufRaw] = await Promise.all([
-    fetchLocations(),
+  const [sucursales, rewards, logoBufRaw] = await Promise.all([
+    fetchSucursales(),
     isSellos ? fetchRewards(program.id) : Promise.resolve([]),
     cfg.logo_url ? fetchImageBuf(cfg.logo_url).catch(() => null) : Promise.resolve(null)
   ]);
@@ -241,7 +226,7 @@ async function buildPass(card, customer, program) {
         altText: customer.token
       }
     ],
-    locations: locations
+    ...appleRelevance(sucursales, s => s.wallet_message || `¡Estás cerca de BORGERS ${s.nombre}! Muestra tu tarjeta.`)
   };
 
   const passJsonBuf = Buffer.from(JSON.stringify(passJson));

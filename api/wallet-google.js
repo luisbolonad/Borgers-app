@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const { syncGoogleClassLocations } = require("./_sucursales");
 
 const ISSUER_ID = process.env.GOOGLE_WALLET_ISSUER_ID;
 const APP_URL = "https://borgers-app.vercel.app";
@@ -42,6 +43,8 @@ async function ensureClass(tok, program) {
   });
   if (chk.ok) {
     console.log("[wallet-google] class exists:", classId);
+    // Google pide volver a marcar UNDER_REVIEW al editar una clase ya aprobada
+    await syncGoogleClassLocations(`${base}/${encodeURIComponent(classId)}`, tok, await chk.json().catch(() => ({})), { reviewStatus: "UNDER_REVIEW" });
     // PATCH logo to ensure it uses Vercel URL
     await fetch(`${base}/${encodeURIComponent(classId)}`, {
       method: "PATCH",
@@ -75,6 +78,7 @@ async function ensureClass(tok, program) {
   const createBody = await createRes.json();
   console.log("[wallet-google] class create status:", createRes.status, JSON.stringify(createBody));
   if (!createRes.ok) throw new Error("Class create failed: " + JSON.stringify(createBody));
+  await syncGoogleClassLocations(`${base}/${encodeURIComponent(classId)}`, tok, createBody, { reviewStatus: "UNDER_REVIEW" });
   return classId;
 }
 
