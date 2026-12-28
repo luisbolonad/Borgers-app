@@ -33,6 +33,8 @@ async function sendFCM(accessToken, projectId, token, title, body) {
         token,
         notification: { title, body },
         android: { priority: "high" },
+        // Los celulares usan la app web: sin esto el aviso va con prioridad normal y puede demorarse
+        webpush: { headers: { Urgency: "high" } },
         apns: { payload: { aps: { sound: "default" } } }
       }
     })

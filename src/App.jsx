@@ -508,12 +508,21 @@ useEffect(()=>{
   })();
   return()=>{vigente=false;};
 },[userActivo?.id,notifStatus]);
+// Muestra un aviso con la app abierta. En celulares "new Notification" no funciona: debe mostrarlo el service worker
+async function mostrarAviso(title,body){
+  const opts={body,icon:"/favicon.png"};
+  try{
+    const sw=await navigator.serviceWorker?.getRegistration();
+    if(sw){await sw.showNotification(title,opts);return;}
+    new Notification(title,opts);
+  }catch(e){console.error("No se pudo mostrar el aviso:",e);}
+}
 // Manejar notificaciones con la app abierta
 useEffect(()=>{
   if(!userActivo)return;
   const unsub=onMessage(messaging,payload=>{
     const{title,body}=payload.notification||{};
-    if(title&&Notification.permission==="granted")new Notification(title,{body,icon:"/favicon.png"});
+    if(title&&Notification.permission==="granted")mostrarAviso(title,body);
   });
   return unsub;
 },[userActivo?.id]);

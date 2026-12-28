@@ -33,12 +33,13 @@ async function buscarCelulares(sucursal) {
 
 async function enviarPush({ sucursal, titulo, autor }, acceso) {
   const celulares = await buscarCelulares(sucursal);
-  if (!celulares.length) return { sent: 0 };
+  if (!celulares.length) return { sent: 0, total: 0, errores: [] };
 
   const sa = getServiceAccount();
   const accessToken = acceso || await getAccessToken(sa);
 
   let sent = 0;
+  const errores = [];
   for (const { token } of celulares) {
     try {
       const result = await sendFCM(accessToken, sa.project_id, token,
@@ -46,9 +47,14 @@ async function enviarPush({ sucursal, titulo, autor }, acceso) {
         titulo || "Tienes un nuevo comunicado"
       );
       if (result.name) sent++;
-    } catch (e) {}
+      else errores.push(result.error?.details?.find(d => d.errorCode)?.errorCode || result.error?.status || "DESCONOCIDO");
+    } catch (e) {
+      errores.push(e.message);
+    }
   }
-  return { sent, total: celulares.length };
+  const res = { sent, total: celulares.length, errores };
+  console.log("[comunicados] push", JSON.stringify(res));
+  return res;
 }
 
 // Envía los comunicados programados cuya hora ya llegó.
@@ -63,7 +69,8 @@ async function enviarProgramados() {
   const acceso = await getAccessToken(getServiceAccount());
   if (!acceso) throw new Error("Firebase no entregó acceso: revisar FIREBASE_SERVICE_ACCOUNT");
 
-  let comunicados = 0, sent = 0;
+  let comunicados = 0, sent = 0, total = 0;
+  const errores = [];
   for (const { id } of pendientes) {
     // Se marca antes de enviar y solo si sigue pendiente, para no avisar dos veces
     const r = await fetch(`${SUPA_URL}/rest/v1/comunicados?id=eq.${id}&${vencidos}`, {
@@ -77,8 +84,10 @@ async function enviarProgramados() {
     const res = await enviarPush({ sucursal: c.sucursal, titulo: c.titulo, autor: c.autor_nombre }, acceso);
     comunicados++;
     sent += res.sent;
+    total += res.total;
+    errores.push(...res.errores);
   }
-  return { comunicados, sent };
+  return { comunicados, sent, total, errores };
 }
 
 module.exports = { enviarPush, enviarProgramados };
