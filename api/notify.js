@@ -1,4 +1,5 @@
 const { getAccessToken, sendFCM, getServiceAccount } = require("./fcm");
+const { enviarProgramados } = require("./_comunicados");
 
 const SUPA_URL = process.env.SUPABASE_URL;
 const SUPA_KEY = process.env.SUPABASE_SERVICE_KEY;
@@ -20,6 +21,14 @@ async function supaDelete(table, query) {
 module.exports = async function handler(req, res) {
   if (req.headers["x-cron-secret"] !== process.env.CRON_SECRET) {
     return res.status(401).json({ error: "Unauthorized" });
+  }
+
+  // Comunicados programados: un fallo aquí no debe frenar los avisos de actividades
+  try {
+    const prog = await enviarProgramados();
+    if (prog.comunicados) console.log("[comunicados]", JSON.stringify(prog));
+  } catch (e) {
+    console.error("[comunicados]", e.message);
   }
 
   try {
