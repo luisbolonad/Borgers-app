@@ -4109,6 +4109,58 @@ return <tr key={r.id}><td style={{fontWeight:500}}>{r.sucursal}</td><td style={{
   </div>;
 }
 // ── Configuración ───────────────────────────────────────────────────────────
+// Roles en el orden en que se muestran en los filtros: [id, nombre, color]
+const ROLES_USUARIO=[["superadmin","Superadmin","orange"],["admin_suc","Admin Suc.","green"],["staff_suc","Staff Suc.","muted"],["produccion","Producción","blue"],["caja_eventos","Caja Eventos","purple"],["personal","Personal","blue"],["kiosko","Kiosko","orange"]];
+const FILTRO_USUARIOS_VACIO={texto:"",rol:"",sucursal:"",estado:""};
+const SIN_SUCURSAL="__sin_sucursal__";
+// Minúsculas y sin tildes, para que "jose" encuentre "José"
+const normalizar=t=>String(t||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+function filtrarUsuarios(users,{texto,rol,sucursal,estado}){
+const palabras=normalizar(texto).split(/\s+/).filter(Boolean);
+return users.filter(u=>{
+if(rol&&u.rol!==rol)return false;
+if(sucursal&&(sucursal===SIN_SUCURSAL?!!u.sucursal:u.sucursal!==sucursal))return false;
+if(estado&&(estado==="activo")!==!!u.activo)return false;
+const datos=normalizar([u.nombre,u.email,u.cedula,u.celular].filter(Boolean).join(" "));
+return palabras.every(p=>datos.includes(p));
+});
+}
+function FiltrosUsuarios({users,sucs,filtro,setFiltro,visibles}){
+const cambiar=c=>setFiltro(p=>({...p,...c}));
+// Los números de cada rol respetan los demás filtros elegidos
+const base=filtrarUsuarios(users,{...filtro,rol:""});
+const roles=ROLES_USUARIO.filter(([id])=>id===filtro.rol||users.some(u=>u.rol===id));
+// Incluye sucursales que ya no están en la lista pero siguen asignadas a alguien
+const sucursales=[...new Set([...sucs,...users.map(u=>u.sucursal).filter(Boolean)])].sort((a,b)=>a.localeCompare(b,"es"));
+const hayFiltro=Object.values(filtro).some(Boolean);
+return <Card xtra={{marginBottom:16}}>
+  <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(200px,1fr))",gap:12,marginBottom:14}}>
+    <LI label="Buscar"><input aria-label="Buscar usuario" value={filtro.texto} onChange={e=>cambiar({texto:e.target.value})} placeholder="Nombre, email, cédula o celular" style={{width:"100%"}}/></LI>
+    <LI label="Sucursal"><select aria-label="Filtrar por sucursal" value={filtro.sucursal} onChange={e=>cambiar({sucursal:e.target.value})} style={{width:"100%"}}>
+      <option value="">Todas las sucursales</option>
+      {sucursales.map(s=><option key={s} value={s}>{s}</option>)}
+      <option value={SIN_SUCURSAL}>Sin sucursal</option>
+    </select></LI>
+    <LI label="Estado"><select aria-label="Filtrar por estado" value={filtro.estado} onChange={e=>cambiar({estado:e.target.value})} style={{width:"100%"}}>
+      <option value="">Activos e inactivos</option>
+      <option value="activo">Solo activos</option>
+      <option value="inactivo">Solo inactivos</option>
+    </select></LI>
+  </div>
+  <div style={{fontSize:11,color:MUT,marginBottom:6}}>Rol</div>
+  <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+    {[["","Todos"],...roles].map(([id,l])=>{
+      const a=filtro.rol===id;
+      const n=id?base.filter(u=>u.rol===id).length:base.length;
+      return <button key={id} aria-pressed={a} onClick={()=>cambiar({rol:id})} style={{padding:"8px 14px",borderRadius:20,fontSize:13,cursor:"pointer",border:b1(a?ACC:BRD),background:a?ACC+"18":"transparent",color:a?ACC:n?TXT:MUT,fontWeight:a?600:400}}>{l} <span style={{opacity:0.7}}>{n}</span></button>;
+    })}
+  </div>
+  <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,flexWrap:"wrap",marginTop:14,minHeight:30}}>
+    <span style={{fontSize:13,color:MUT}}>Mostrando {visibles} de {users.length} usuarios</span>
+    {hayFiltro&&<Btn v="ghost" s="sm" onClick={()=>setFiltro(FILTRO_USUARIOS_VACIO)}>Limpiar filtros</Btn>}
+  </div>
+</Card>;
+}
 function Config({sucs,setSucs,sucsData,setSucsData,cats,setCats,catV,setCatV,cats2,setCats2,rp,xlsxReady,invSucs,setInvSucs,setRegsSucs,provs,setProvs,users,setUsers,puede,marcas,setMarcas,sucsMarcas,setSucsMarcas,ivaRate=0.15,setIvaRate,userActivo}){
 const[seccion,setSeccion]=useState("general");
 const[ivaInput,setIvaInput]=useState((ivaRate*100).toFixed(1));
@@ -4138,6 +4190,8 @@ const[formProv,setFormProv]=useState({nombre:"",tipo:"externo",contacto:"",notas
 const[modalProv,setModalProv]=useState(false);
 const[editUser,setEditUser]=useState(null);
 const[modalUser,setModalUser]=useState(false);
+const[filtroUsers,setFiltroUsers]=useState(FILTRO_USUARIOS_VACIO);
+const usersVisibles=filtrarUsuarios(users,filtroUsers);
 const[formUser,setFormUser]=useState({nombre:"",email:"",password:"",rol:"staff_suc",sucursal:sucs[0]||"",activo:true});
 const[confirmar,setConfirmar]=useState(null);
 const[nuevaMarca,setNuevaMarca]=useState("");
@@ -4462,8 +4516,10 @@ return <button key={id} onClick={()=>setSeccion(id)} style={{padding:"8px 20px",
   </div>
 </Mdl>}
 {seccion==="users"&&<div>
-  <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(320px,1fr))",gap:16,marginBottom:24}}>
-    {users.map(u=><Card key={u.id}>
+  <FiltrosUsuarios users={users} sucs={sucs} filtro={filtroUsers} setFiltro={setFiltroUsers} visibles={usersVisibles.length}/>
+  {usersVisibles.length===0&&<Card xtra={{textAlign:"center",padding:32,color:MUT,marginBottom:24}}>Ningún usuario coincide con estos filtros.</Card>}
+  <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(min(320px,100%),1fr))",gap:16,marginBottom:24}}>
+    {usersVisibles.map(u=><Card key={u.id}>
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:10}}>
         <div>
           <div style={{fontWeight:600,fontSize:15,marginBottom:4}}>{u.nombre}</div>
