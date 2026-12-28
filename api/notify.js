@@ -24,10 +24,12 @@ module.exports = async function handler(req, res) {
   }
 
   // Comunicados programados: un fallo aquí no debe frenar los avisos de actividades
+  // El resultado va en la respuesta para verlo en el historial de cron-job.org
+  let comunicados;
   try {
-    const prog = await enviarProgramados();
-    if (prog.comunicados) console.log("[comunicados]", JSON.stringify(prog));
+    comunicados = await enviarProgramados();
   } catch (e) {
+    comunicados = { error: e.message };
     console.error("[comunicados]", e.message);
   }
 
@@ -37,7 +39,7 @@ module.exports = async function handler(req, res) {
     const hoyNum = now.getUTCDay() === 0 ? 7 : now.getUTCDay();
 
     const asigs = await supaGet("act_asignaciones", "?activo=eq.true");
-    if (!Array.isArray(asigs)) return res.json({ sent: 0, error: "no asigs" });
+    if (!Array.isArray(asigs)) return res.json({ comunicados, sent: 0, error: "no asigs" });
 
     const pendientes = [];
     for (const a of asigs) {
@@ -58,7 +60,7 @@ module.exports = async function handler(req, res) {
       }
     }
 
-    if (!pendientes.length) return res.json({ sent: 0, pendientes: 0 });
+    if (!pendientes.length) return res.json({ comunicados, sent: 0, pendientes: 0 });
 
     const userIds = [...new Set(pendientes.filter(p => p.user_id).map(p => p.user_id))];
     const sucursales = [...new Set(pendientes.filter(p => p.sucursal && !p.user_id).map(p => p.sucursal))];
@@ -74,7 +76,7 @@ module.exports = async function handler(req, res) {
     }
 
     const uniqueTokens = [...new Map(tokenRows.map(r => [r.token, r])).values()];
-    if (!uniqueTokens.length) return res.json({ sent: 0, pendientes: pendientes.length, tokens: 0 });
+    if (!uniqueTokens.length) return res.json({ comunicados, sent: 0, pendientes: pendientes.length, tokens: 0 });
 
     const sa = getServiceAccount();
     const accessToken = await getAccessToken(sa);
@@ -97,7 +99,7 @@ module.exports = async function handler(req, res) {
       } catch (e) {}
     }
 
-    return res.json({ sent, total: uniqueTokens.length });
+    return res.json({ comunicados, sent, total: uniqueTokens.length });
   } catch (e) {
     return res.status(500).json({ error: e.message });
   }
