@@ -508,6 +508,28 @@ useEffect(()=>{
   })();
   return()=>{vigente=false;};
 },[userActivo?.id,notifStatus]);
+// Comunicados leídos por este usuario. Se guardan en la base y, por si no hay internet, también en el dispositivo
+const[comLeidos,setComLeidos]=useState([]);
+useEffect(()=>{
+  const uid=userActivo?.id;
+  const locales=leerComLeidos(uid);
+  setComLeidos(locales);
+  if(!uid)return;
+  let vigente=true;
+  supaGet("comunicados_leidos","?user_id=eq."+uid+"&select=comunicado_id").then(filas=>{
+    const enBase=filas.map(f=>f.comunicado_id);
+    // Subir los que se leyeron sin internet
+    const faltan=locales.filter(id=>!enBase.includes(id));
+    if(faltan.length)supaUpsert("comunicados_leidos",faltan.map(id=>({user_id:uid,comunicado_id:id}))).catch(()=>{});
+    if(vigente)setComLeidos(p=>guardarComLeidos(uid,[...p,...enBase]));
+  }).catch(()=>{});
+  return()=>{vigente=false;};
+},[userActivo?.id]);
+function marcarComLeido(id){
+  if(comLeidos.includes(id))return;
+  setComLeidos(p=>guardarComLeidos(userActivo.id,[...p,id]));
+  supaUpsert("comunicados_leidos",{user_id:userActivo.id,comunicado_id:id}).catch(()=>{});
+}
 // Muestra un aviso con la app abierta. En celulares "new Notification" no funciona: debe mostrarlo el service worker
 async function mostrarAviso(title,body){
   const opts={body,icon:"/favicon.png"};
@@ -647,9 +669,7 @@ return <>
 <nav style={{flex:1,padding:"12px 8px",overflowY:"auto"}}>
 {T.map(t=>{
   const a=tab===t.id;
-  const lsKey="borgers_com_visto_"+userActivo?.id;
-  const ultimoVisto=t.id==="comunicados"?(()=>{try{return localStorage.getItem(lsKey)||"0";}catch{return"0";}})():null;
-  const badgeCom=t.id==="comunicados"?comunicados.filter(c=>(c.sucursal===null||c.sucursal===undefined||c.sucursal===""||c.sucursal===userActivo?.sucursal||userActivo?.rol==="superadmin")&&!comProgramado(c)&&new Date(c.created_at)>new Date(ultimoVisto)).length:0;
+  const badgeCom=t.id==="comunicados"?comunicados.filter(c=>comNoLeido(c,userActivo,comLeidos)).length:0;
   return <button key={t.id} onClick={()=>setTab(t.id)} title={t.l} style={{display:"flex",alignItems:"center",gap:10,width:"100%",padding:"10px 12px",borderRadius:8,marginBottom:2,background:a?ACC+"18":"transparent",color:a?ACC:MUT,border:"none",textAlign:"left",fontSize:13,fontWeight:a?600:400,cursor:"pointer",whiteSpace:"nowrap",overflow:"hidden",position:"relative"}}>
     <span style={{flexShrink:0,position:"relative"}}>{t.i}{badgeCom>0&&<span style={{position:"absolute",top:-4,right:-6,background:RED,color:"#fff",borderRadius:"50%",fontSize:9,fontWeight:700,width:14,height:14,display:"flex",alignItems:"center",justifyContent:"center"}}>{badgeCom}</span>}</span>
     {menuAbierto&&t.l}
@@ -693,7 +713,7 @@ return <>
 {tab==="asist"&&<Asistencia userActivo={userActivo} sucsData={sucsData} users={users}/>}
 {tab==="act"&&<Actividades userActivo={userActivo} sucsData={sucsData} users={users}/>}
 {tab==="fidel"&&<FidelizacionScanner userActivo={userActivo} sucs={sucs}/>}
-{tab==="comunicados"&&<Comunicados comunicados={comunicados} setComunicados={setComunicados} userActivo={userActivo} sucs={sucs}/>}
+{tab==="comunicados"&&<Comunicados comunicados={comunicados} setComunicados={setComunicados} userActivo={userActivo} sucs={sucs} leidos={comLeidos} marcarLeido={marcarComLeido}/>}
 </div>
 </div>
 </>;
@@ -7824,10 +7844,24 @@ function CustomerRegister({programId}){
 // ── Comunicados ────────────────────────────────────────────────────────────────
 // created_at es la fecha de publicación: si está en el futuro, el comunicado está programado
 function comProgramado(c){return new Date(c.created_at)>new Date();}
+function comVisible(c,user){return !c.sucursal||c.sucursal===user?.sucursal||user?.rol==="superadmin";}
+function leerComLeidos(uid){try{return JSON.parse(localStorage.getItem("borgers_com_leidos_"+uid))||[];}catch{return[];}}
+function guardarComLeidos(uid,ids){
+  const unicos=[...new Set(ids)];
+  try{localStorage.setItem("borgers_com_leidos_"+uid,JSON.stringify(unicos));}catch{/* sin espacio: queda en la base */}
+  return unicos;
+}
+function comNoLeido(c,user,leidos){
+  if(!comVisible(c,user)||comProgramado(c)||leidos.includes(c.id))return false;
+  // Marca de la versión anterior de la app: todo lo publicado antes de esa fecha ya se había visto
+  let visto=null;
+  try{visto=localStorage.getItem("borgers_com_visto_"+user?.id);}catch{/* sin acceso: se toma como no visto */}
+  return !visto||new Date(c.created_at)>new Date(visto);
+}
 // Las fechas de envío se eligen siempre en hora de Ecuador (UTC-5)
 const isoAFechaEC=iso=>new Date(new Date(iso).getTime()-5*3600000).toISOString().slice(0,16);
 const fechaECAIso=f=>new Date(f+":00-05:00").toISOString();
-function Comunicados({comunicados,setComunicados,userActivo,sucs}){
+function Comunicados({comunicados,setComunicados,userActivo,sucs,leidos,marcarLeido}){
   const esSA=userActivo?.rol==="superadmin";
   const esAdmin=["superadmin","admin_suc"].includes(userActivo?.rol);
   const [vista,setVista]=useState("lista");
@@ -7849,22 +7883,10 @@ function Comunicados({comunicados,setComunicados,userActivo,sucs}){
   useEffect(()=>{recargar().catch(()=>{});},[]);
 
   // Comunicados visibles para este usuario
-  const misSuc=userActivo?.sucursal;
   const visibles=comunicados
     .filter(c=>esSA||!comProgramado(c))
-    .filter(c=>c.sucursal===null||c.sucursal===undefined||c.sucursal===""||c.sucursal===misSuc||(esSA))
+    .filter(c=>comVisible(c,userActivo))
     .sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
-
-  // Badge: leídos guardados en localStorage
-  const lsKey="borgers_com_visto_"+userActivo?.id;
-  const [ultimoVisto,setUltimoVisto]=useState(()=>{try{return localStorage.getItem(lsKey)||"0";}catch{return"0";}});
-  const noLeidos=visibles.filter(c=>!comProgramado(c)&&new Date(c.created_at)>new Date(ultimoVisto)).length;
-
-  function marcarLeidos(){
-    const t=new Date().toISOString();
-    setUltimoVisto(t);
-    try{localStorage.setItem(lsKey,t);}catch{}
-  }
 
   async function subirArchivo(e){
     const file=e.target.files[0];
@@ -7878,7 +7900,7 @@ function Comunicados({comunicados,setComunicados,userActivo,sucs}){
   }
 
   function abrirNuevo(){
-    setVista("nuevo");marcarLeidos();
+    setVista("nuevo");
   }
 
   function abrirEditar(c){
@@ -7948,6 +7970,7 @@ function Comunicados({comunicados,setComunicados,userActivo,sucs}){
         const[cr]=await supaPost("comunicados",data);
         const nuevo={...data,id:cr?.id||Date.now()};
         setComunicados(p=>[nuevo,...p]);
+        if(cr?.id) marcarLeido(cr.id); // quien lo escribe ya lo leyó
         // Los programados los avisa el servidor cuando llega la hora
         if(!programar) avisarCelulares(data);
       }
@@ -7955,8 +7978,6 @@ function Comunicados({comunicados,setComunicados,userActivo,sucs}){
       setForm(formVacio);
       setMedia([]);
       setVista("lista");
-      // Marcar como leído para el emisor
-      marcarLeidos();
     }catch(err){alert("Error: "+err.message);}
     finally{setSending(false);}
   }
@@ -8059,9 +8080,9 @@ function Comunicados({comunicados,setComunicados,userActivo,sucs}){
       <div style={{display:"flex",flexDirection:"column",gap:10}}>
         {visibles.map(c=>{
           const prog=comProgramado(c);
-          const noLeido=!prog&&new Date(c.created_at)>new Date(ultimoVisto);
+          const noLeido=comNoLeido(c,userActivo,leidos);
           return(
-            <div key={c.id} onClick={()=>{setSelec(c);setVista("detalle");marcarLeidos();}} style={{background:CRD,border:b1(noLeido?ACC+"66":BRD),borderRadius:12,padding:16,cursor:"pointer",position:"relative"}}>
+            <div key={c.id} onClick={()=>{setSelec(c);setVista("detalle");if(!prog)marcarLeido(c.id);}} style={{background:CRD,border:b1(noLeido?ACC+"66":BRD),borderRadius:12,padding:16,cursor:"pointer",position:"relative"}}>
               {noLeido&&<div style={{position:"absolute",top:12,right:12,width:8,height:8,background:ACC,borderRadius:"50%"}}/>}
               {prog&&<div style={{fontSize:11,color:ACC,fontWeight:600,marginBottom:4}}>🕐 PROGRAMADO</div>}
               <div style={{fontSize:11,color:MUT,marginBottom:4}}>{formatFecha(c.created_at)} · {c.autor_nombre||"Admin"}{c.sucursal?" · "+c.sucursal:" · Todos"}</div>
