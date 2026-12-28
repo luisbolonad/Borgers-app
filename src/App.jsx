@@ -5,7 +5,7 @@ import { requestNotificationPermission, getCurrentToken, messaging, onMessage } 
 // ── Supabase config ──────────────────────────────────────────────────────────
 const SUPA_URL = "https://paqgselmbbtndgmbtbym.supabase.co";
 const SUPA_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBhcWdzZWxtYmJ0bmRnbWJ0YnltIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzU0MjMxODEsImV4cCI6MjA5MDk5OTE4MX0.l_T4xe-Q85kIWblq9OM3mudQftyaD3tzONFZ35q34Zs";
-async function supa(table, method="GET", body=null, query="") {
+async function supa(table, method="GET", body=null, query="", prefer=method==="POST"?"return=representation":"") {
 const url = SUPA_URL + "/rest/v1/" + table + query;
 const res = await fetch(url, {
 method,
@@ -13,7 +13,7 @@ headers: {
 "apikey": SUPA_KEY,
 "Authorization": "Bearer " + SUPA_KEY,
 "Content-Type": "application/json",
-"Prefer": method==="POST"?"return=representation":"",
+"Prefer": prefer,
 },
 body: body ? JSON.stringify(body) : null,
 });
@@ -26,6 +26,9 @@ const supaGet = (table, query="") => supa(table, "GET", null, query);
 const supaPost = (table, body) => supa(table, "POST", body);
 const supaPatch = (table, query, body) => supa(table, "PATCH", body, query);
 const supaDelete = (table, query) => supa(table, "DELETE", null, query);
+// Igual que supaPatch/supaDelete, pero devuelven las filas que de verdad cambiaron
+const supaPatchFilas = (table, query, body) => supa(table, "PATCH", body, query, "return=representation");
+const supaDeleteFilas = (table, query) => supa(table, "DELETE", null, query, "return=representation");
 // Avisa al usuario que un cambio no llegó a la base de datos
 function avisarNoGuardado(e,detalle=""){
   console.error(e);
@@ -637,7 +640,7 @@ return <>
   const a=tab===t.id;
   const lsKey="borgers_com_visto_"+userActivo?.id;
   const ultimoVisto=t.id==="comunicados"?(()=>{try{return localStorage.getItem(lsKey)||"0";}catch{return"0";}})():null;
-  const badgeCom=t.id==="comunicados"?comunicados.filter(c=>(c.sucursal===null||c.sucursal===undefined||c.sucursal===""||c.sucursal===userActivo?.sucursal||userActivo?.rol==="superadmin")&&new Date(c.created_at)>new Date(ultimoVisto)).length:0;
+  const badgeCom=t.id==="comunicados"?comunicados.filter(c=>(c.sucursal===null||c.sucursal===undefined||c.sucursal===""||c.sucursal===userActivo?.sucursal||userActivo?.rol==="superadmin")&&!comProgramado(c)&&new Date(c.created_at)>new Date(ultimoVisto)).length:0;
   return <button key={t.id} onClick={()=>setTab(t.id)} title={t.l} style={{display:"flex",alignItems:"center",gap:10,width:"100%",padding:"10px 12px",borderRadius:8,marginBottom:2,background:a?ACC+"18":"transparent",color:a?ACC:MUT,border:"none",textAlign:"left",fontSize:13,fontWeight:a?600:400,cursor:"pointer",whiteSpace:"nowrap",overflow:"hidden",position:"relative"}}>
     <span style={{flexShrink:0,position:"relative"}}>{t.i}{badgeCom>0&&<span style={{position:"absolute",top:-4,right:-6,background:RED,color:"#fff",borderRadius:"50%",fontSize:9,fontWeight:700,width:14,height:14,display:"flex",alignItems:"center",justifyContent:"center"}}>{badgeCom}</span>}</span>
     {menuAbierto&&t.l}
@@ -7810,27 +7813,43 @@ function CustomerRegister({programId}){
   </div>;
 }
 // ── Comunicados ────────────────────────────────────────────────────────────────
+// created_at es la fecha de publicación: si está en el futuro, el comunicado está programado
+function comProgramado(c){return new Date(c.created_at)>new Date();}
+// Las fechas de envío se eligen siempre en hora de Ecuador (UTC-5)
+const isoAFechaEC=iso=>new Date(new Date(iso).getTime()-5*3600000).toISOString().slice(0,16);
+const fechaECAIso=f=>new Date(f+":00-05:00").toISOString();
 function Comunicados({comunicados,setComunicados,userActivo,sucs}){
   const esSA=userActivo?.rol==="superadmin";
   const esAdmin=["superadmin","admin_suc"].includes(userActivo?.rol);
   const [vista,setVista]=useState("lista");
   const [selec,setSelec]=useState(null);
-  const [form,setForm]=useState({titulo:"",mensaje:"",sucursal:esSA?"":userActivo?.sucursal||""});
+  const formVacio={titulo:"",mensaje:"",sucursal:esSA?"":userActivo?.sucursal||"",programar:false,fecha:""};
+  const [form,setForm]=useState(formVacio);
+  const [editando,setEditando]=useState(null); // comunicado que se está editando
   const [media,setMedia]=useState([]);
   const [uploading,setUploading]=useState(false);
   const [sending,setSending]=useState(false);
   const CRON_SECRET="borgers2026";
+  const editaEnviado=!!editando&&!comProgramado(editando);
+
+  async function recargar(){
+    const rows=await supaGet("comunicados","?select=*&order=created_at.desc&limit=50");
+    if(Array.isArray(rows)) setComunicados(rows);
+  }
+  // Al abrir, traer lo último: pudo editarse, eliminarse o publicarse uno programado
+  useEffect(()=>{recargar().catch(()=>{});},[]);
 
   // Comunicados visibles para este usuario
   const misSuc=userActivo?.sucursal;
   const visibles=comunicados
+    .filter(c=>esSA||!comProgramado(c))
     .filter(c=>c.sucursal===null||c.sucursal===undefined||c.sucursal===""||c.sucursal===misSuc||(esSA))
     .sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
 
   // Badge: leídos guardados en localStorage
   const lsKey="borgers_com_visto_"+userActivo?.id;
   const [ultimoVisto,setUltimoVisto]=useState(()=>{try{return localStorage.getItem(lsKey)||"0";}catch{return"0";}});
-  const noLeidos=visibles.filter(c=>new Date(c.created_at)>new Date(ultimoVisto)).length;
+  const noLeidos=visibles.filter(c=>!comProgramado(c)&&new Date(c.created_at)>new Date(ultimoVisto)).length;
 
   function marcarLeidos(){
     const t=new Date().toISOString();
@@ -7849,49 +7868,100 @@ function Comunicados({comunicados,setComunicados,userActivo,sucs}){
     finally{setUploading(false);}
   }
 
-  async function enviar(){
-    if(!form.titulo.trim())return;
+  function abrirNuevo(){
+    setVista("nuevo");marcarLeidos();
+  }
+
+  function abrirEditar(c){
+    const prog=comProgramado(c);
+    setEditando(c);
+    setForm({titulo:c.titulo||"",mensaje:c.mensaje||"",sucursal:c.sucursal||"",programar:prog,fecha:prog?isoAFechaEC(c.created_at):""});
+    setMedia(c.media||[]);
+    setVista("nuevo");
+  }
+
+  function cerrarForm(){
+    if(editando){setEditando(null);setForm(formVacio);setMedia([]);}
+    setVista("lista");
+  }
+
+  async function eliminar(c){
+    if(!window.confirm(`¿Eliminar el comunicado "${c.titulo}"? ${comProgramado(c)?"No se enviará.":"Dejará de verse para todos."} No se puede deshacer.`))return;
     setSending(true);
     try{
-      const data={
-        autor_id:userActivo.id,
-        autor_nombre:userActivo.nombre||userActivo.email||"Admin",
-        sucursal:form.sucursal||null,
-        titulo:form.titulo,
-        mensaje:form.mensaje,
-        media,
-        created_at:new Date().toISOString()
-      };
-      const[cr]=await supaPost("comunicados",data);
-      const nuevo={...data,id:cr?.id||Date.now()};
-      setComunicados(p=>[nuevo,...p]);
-      // Enviar push
-      fetch("/api/push-comunicado",{
-        method:"POST",
-        headers:{"Content-Type":"application/json","x-cron-secret":CRON_SECRET},
-        body:JSON.stringify({sucursal:form.sucursal||null,titulo:form.titulo,autor:data.autor_nombre})
-      }).catch(()=>{});
-      setForm({titulo:"",mensaje:"",sucursal:esSA?"":userActivo?.sucursal||""});
+      const filas=await supaDeleteFilas("comunicados","?id=eq."+c.id);
+      if(!filas.length) throw new Error("La base de datos no eliminó el comunicado.");
+      setComunicados(p=>p.filter(x=>x.id!==c.id));
+      setSelec(null);
+      setVista("lista");
+    }catch(err){alert("No se eliminó. "+err.message);}
+    finally{setSending(false);}
+  }
+
+  function avisarCelulares(c){
+    fetch("/api/push-comunicado",{
+      method:"POST",
+      headers:{"Content-Type":"application/json","x-cron-secret":CRON_SECRET},
+      body:JSON.stringify({sucursal:c.sucursal||null,titulo:c.titulo,autor:c.autor_nombre})
+    }).catch(()=>{});
+  }
+
+  async function enviar(){
+    if(!form.titulo.trim())return;
+    const programar=esSA&&!editaEnviado&&form.programar;
+    if(programar&&(!form.fecha||new Date(fechaECAIso(form.fecha))<=new Date())){
+      alert("Elige una fecha y hora de envío que todavía no haya pasado.");
+      return;
+    }
+    setSending(true);
+    try{
+      const contenido={sucursal:form.sucursal||null,titulo:form.titulo,mensaje:form.mensaje,media};
+      if(editando){
+        const cambios=editaEnviado?contenido
+          :programar?{...contenido,created_at:fechaECAIso(form.fecha)}
+          :{...contenido,created_at:new Date().toISOString(),push_enviado:true};
+        // Un programado solo se cambia si aún no salió, para no avisar dos veces
+        const filas=await supaPatchFilas("comunicados","?id=eq."+editando.id+(editaEnviado?"":"&push_enviado=eq.false"),cambios);
+        if(!filas.length){
+          await recargar();
+          throw new Error(editaEnviado?"No se guardaron los cambios.":"Este comunicado ya se envió o se eliminó. Ábrelo otra vez desde la lista.");
+        }
+        setComunicados(p=>p.map(x=>x.id===editando.id?filas[0]:x));
+        if(!editaEnviado&&!programar) avisarCelulares(filas[0]);
+      }else{
+        const data={
+          autor_id:userActivo.id,
+          autor_nombre:userActivo.nombre||userActivo.email||"Admin",
+          ...contenido,
+          created_at:programar?fechaECAIso(form.fecha):new Date().toISOString(),
+          ...(programar?{push_enviado:false}:{})
+        };
+        const[cr]=await supaPost("comunicados",data);
+        const nuevo={...data,id:cr?.id||Date.now()};
+        setComunicados(p=>[nuevo,...p]);
+        // Los programados los avisa el servidor cuando llega la hora
+        if(!programar) avisarCelulares(data);
+      }
+      setEditando(null);
+      setForm(formVacio);
       setMedia([]);
       setVista("lista");
       // Marcar como leído para el emisor
-      const t=new Date().toISOString();
-      setUltimoVisto(t);
-      try{localStorage.setItem(lsKey,t);}catch{}
+      marcarLeidos();
     }catch(err){alert("Error: "+err.message);}
     finally{setSending(false);}
   }
 
   function formatFecha(iso){
     const d=new Date(iso);
-    return d.toLocaleDateString("es-EC",{day:"2-digit",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});
+    return d.toLocaleDateString("es-EC",{day:"2-digit",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit",timeZone:"America/Guayaquil"});
   }
 
   if(vista==="nuevo") return(
     <div style={{maxWidth:600,margin:"0 auto",padding:20}}>
       <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:24}}>
-        <button onClick={()=>setVista("lista")} style={{background:"none",border:"none",color:ACC,cursor:"pointer",fontSize:20,padding:0}}>←</button>
-        <h2 style={{margin:0,color:TXT,fontSize:18,fontWeight:700}}>Nuevo Comunicado</h2>
+        <button onClick={cerrarForm} style={{background:"none",border:"none",color:ACC,cursor:"pointer",fontSize:20,padding:0}}>←</button>
+        <h2 style={{margin:0,color:TXT,fontSize:18,fontWeight:700}}>{editando?"Editar Comunicado":"Nuevo Comunicado"}</h2>
       </div>
       {esSA&&<label style={{display:"block",marginBottom:16}}>
         <div style={{fontSize:11,color:MUT,marginBottom:4}}>DESTINATARIO</div>
@@ -7926,8 +7996,21 @@ function Comunicados({comunicados,setComunicados,userActivo,sucs}){
           </label>
         </div>
       </div>
-      <button onClick={enviar} disabled={sending||!form.titulo.trim()} style={{width:"100%",background:ACC,color:"#000",border:"none",borderRadius:10,padding:"12px",fontWeight:700,fontSize:15,cursor:sending?"not-allowed":"pointer",opacity:sending?0.6:1}}>
-        {sending?"Enviando...":"📤 Enviar comunicado"}
+      {esSA&&!editaEnviado&&<div style={{marginBottom:16}}>
+        <div style={{fontSize:11,color:MUT,marginBottom:8}}>¿CUÁNDO SE ENVÍA?</div>
+        <div style={{display:"flex",gap:8}}>
+          {[[false,"Enviar ahora"],[true,"🕐 Programar"]].map(([v,l])=>(
+            <button key={l} onClick={()=>setForm(p=>({...p,programar:v}))} style={{flex:1,background:form.programar===v?ACC+"18":SRF,color:form.programar===v?ACC:MUT,border:b1(form.programar===v?ACC:BRD),borderRadius:8,padding:"10px 12px",fontSize:13,fontWeight:600,cursor:"pointer"}}>{l}</button>
+          ))}
+        </div>
+        {form.programar&&<label style={{display:"block",marginTop:12}}>
+          <div style={{fontSize:11,color:MUT,marginBottom:4}}>FECHA Y HORA DE ENVÍO (HORA DE ECUADOR) *</div>
+          <input type="datetime-local" value={form.fecha} min={isoAFechaEC(new Date())} onChange={e=>setForm(p=>({...p,fecha:e.target.value}))} style={{width:"100%",background:SRF,color:TXT,border:b1(BRD),borderRadius:8,padding:"8px 12px",boxSizing:"border-box",colorScheme:"dark"}}/>
+        </label>}
+      </div>}
+      {editaEnviado&&<div style={{fontSize:12,color:MUT,marginBottom:16}}>Este comunicado ya se envió. Los cambios se verán en la app, sin mandar otra notificación.</div>}
+      <button onClick={enviar} disabled={sending||uploading||!form.titulo.trim()||(form.programar&&!form.fecha)} style={{width:"100%",background:ACC,color:"#000",border:"none",borderRadius:10,padding:"12px",fontWeight:700,fontSize:15,cursor:sending?"not-allowed":"pointer",opacity:sending?0.6:1}}>
+        {sending?(editaEnviado||form.programar?"Guardando...":"Enviando..."):editaEnviado?"💾 Guardar cambios":form.programar?(editando?"💾 Guardar programación":"🕐 Programar comunicado"):"📤 Enviar comunicado"}
       </button>
     </div>
   );
@@ -7936,6 +8019,7 @@ function Comunicados({comunicados,setComunicados,userActivo,sucs}){
     <div style={{maxWidth:600,margin:"0 auto",padding:20}}>
       <button onClick={()=>setVista("lista")} style={{background:"none",border:"none",color:ACC,cursor:"pointer",fontSize:20,padding:0,marginBottom:16}}>← Volver</button>
       <div style={{background:CRD,borderRadius:12,padding:20,border:b1(BRD)}}>
+        {comProgramado(selec)&&<div style={{fontSize:12,color:ACC,fontWeight:600,marginBottom:6}}>🕐 Programado: todavía no se envía</div>}
         <div style={{fontSize:11,color:MUT,marginBottom:6}}>{formatFecha(selec.created_at)} · {selec.autor_nombre||"Admin"} · {selec.sucursal||"Todos"}</div>
         <h2 style={{margin:"0 0 12px",color:TXT,fontSize:18}}>{selec.titulo}</h2>
         {selec.mensaje&&<p style={{color:TXT,fontSize:14,lineHeight:1.6,whiteSpace:"pre-wrap",margin:"0 0 16px"}}>{selec.mensaje}</p>}
@@ -7948,6 +8032,10 @@ function Comunicados({comunicados,setComunicados,userActivo,sucs}){
             </div>
           ))}
         </div>}
+        {esSA&&<div style={{display:"flex",gap:8,marginTop:20,paddingTop:16,borderTop:b1(BRD)}}>
+          <button onClick={()=>abrirEditar(selec)} disabled={sending} style={{flex:1,background:ACC+"18",color:ACC,border:b1(ACC+"44"),borderRadius:8,padding:"10px 12px",fontWeight:600,fontSize:13,cursor:"pointer"}}>✏️ Editar</button>
+          <button onClick={()=>eliminar(selec)} disabled={sending} style={{flex:1,background:RED+"18",color:RED,border:b1(RED+"44"),borderRadius:8,padding:"10px 12px",fontWeight:600,fontSize:13,cursor:"pointer"}}>🗑 Eliminar</button>
+        </div>}
       </div>
     </div>
   );
@@ -7956,15 +8044,17 @@ function Comunicados({comunicados,setComunicados,userActivo,sucs}){
     <div style={{maxWidth:600,margin:"0 auto",padding:20}}>
       <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:20}}>
         <h2 style={{margin:0,color:TXT,fontSize:20,fontWeight:700}}>📣 Comunicados</h2>
-        {esAdmin&&<button onClick={()=>{setVista("nuevo");marcarLeidos();}} style={{background:ACC,color:"#000",border:"none",borderRadius:8,padding:"8px 16px",fontWeight:700,fontSize:13,cursor:"pointer"}}>+ Nuevo</button>}
+        {esAdmin&&<button onClick={abrirNuevo} style={{background:ACC,color:"#000",border:"none",borderRadius:8,padding:"8px 16px",fontWeight:700,fontSize:13,cursor:"pointer"}}>+ Nuevo</button>}
       </div>
       {visibles.length===0&&<div style={{textAlign:"center",color:MUT,padding:40,fontSize:14}}>No hay comunicados aún</div>}
       <div style={{display:"flex",flexDirection:"column",gap:10}}>
         {visibles.map(c=>{
-          const noLeido=new Date(c.created_at)>new Date(ultimoVisto);
+          const prog=comProgramado(c);
+          const noLeido=!prog&&new Date(c.created_at)>new Date(ultimoVisto);
           return(
             <div key={c.id} onClick={()=>{setSelec(c);setVista("detalle");marcarLeidos();}} style={{background:CRD,border:b1(noLeido?ACC+"66":BRD),borderRadius:12,padding:16,cursor:"pointer",position:"relative"}}>
               {noLeido&&<div style={{position:"absolute",top:12,right:12,width:8,height:8,background:ACC,borderRadius:"50%"}}/>}
+              {prog&&<div style={{fontSize:11,color:ACC,fontWeight:600,marginBottom:4}}>🕐 PROGRAMADO</div>}
               <div style={{fontSize:11,color:MUT,marginBottom:4}}>{formatFecha(c.created_at)} · {c.autor_nombre||"Admin"}{c.sucursal?" · "+c.sucursal:" · Todos"}</div>
               <div style={{color:TXT,fontWeight:600,fontSize:14,marginBottom:4}}>{c.titulo}</div>
               {c.mensaje&&<div style={{color:MUT,fontSize:13,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{c.mensaje}</div>}
